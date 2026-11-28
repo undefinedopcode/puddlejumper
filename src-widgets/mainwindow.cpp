@@ -2455,6 +2455,16 @@ void MainWindow::openRex(const QUrl &server, const QString &sessionId, const QSt
         }
     });
     connect(session, &RexSession::tabRemoved, this, &MainWindow::removeTab);
+    // The server's active window, changed by another client or a script
+    // (session.focus_window, `atlantis window focus`): shown here, its
+    // workspace too, as Rex.app shows it. Not raised over other apps (a
+    // desktop mostly won't let it): flagged for attention instead.
+    connect(session, &RexSession::activeWindowChanged, this, [this](TerminalTab *tab) {
+        QWidget *was = m_tabs->currentWidget();
+        showTab(tab);
+        if (m_tabs->currentWidget() != was && !isActiveWindow())
+            QApplication::alert(this);
+    });
     // Files dropped on a pane are copied to the server, into its directory.
     connect(session, &RexSession::filesDropped, this, [this, session](TerminalWidget *pane, const QStringList &paths) {
         copyToRex(session, pane, paths, false);

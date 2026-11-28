@@ -658,6 +658,15 @@ panes pick up where the server is. **Close Tabs** stops showing the session
 and leaves it on the server. A session the server no longer has closes its
 tabs.
 
+**Focus follows the server.** A Rex session has one active window and, in
+each window, one focused pane, shared by every client attached to it, as in
+Rex's own app. When another client or a script changes them (`atlantis window
+focus 2`, `rex focus <block>`, `session.focus_window` or `session.focus_block`
+from `init.lua`), PuddleJumper shows that tab, switching to its workspace, and
+makes that pane active. If PuddleJumper isn't the active window, it asks for
+attention rather than raising itself. Switching tabs or panes in PuddleJumper
+changes them on the server in turn.
+
 ### Workspace files
 
 A workspace can also be described in a file, which says what to open and

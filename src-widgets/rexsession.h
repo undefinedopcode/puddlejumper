@@ -230,6 +230,13 @@ signals:
     void labelChanged(const QString &label);
     /* A window went; the receiver takes the tab away and deletes it. */
     void tabRemoved(TerminalTab *tab);
+    /*
+     * The server's active window changed, by another client or a script
+     * (session.focus_window, a block focused in another window, `atlantis
+     * window focus`): the receiver shows `tab`, as Rex.app shows the active
+     * window. Not for the first view, nor for a change this client asked for.
+     */
+    void activeWindowChanged(TerminalTab *tab);
     /* Gone: detached, destroyed, emptied, or the connection lost for good.
      * All tabs have been removed already. `reason` may be empty. */
     void ended(const QString &reason);
@@ -358,6 +365,8 @@ private:
     QString m_sessionId;
     QString m_label;
     QString m_activeWindow;  // the server's active window
+    int m_focusRequests = 0;  // focus_window asked and not yet answered
+    bool m_viewApplied = false;  // a view has been: active window changes are followed
     const Settings &m_settings;
     TerminalProfile m_profile;
     RexControl *m_control = nullptr;

@@ -26,6 +26,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLoggingCategory>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QTimer>
 
@@ -404,6 +405,8 @@ void RexSession::start()
 
 void RexSession::attach()
 {
+    // Focus asked for on a connection that went has no answer coming.
+    m_focusRequests = 0;
     m_control->request(QStringLiteral("session.attach"), QJsonObject{{QStringLiteral("session_id"), m_sessionId}},
                        [this](const QJsonObject &payload, const QJsonObject &error) {
                            if (!error.isEmpty()) {
@@ -474,7 +477,12 @@ void RexSession::applyView(const QJsonObject &view)
     const QString label = str(view, "label");
     const QString oldLabel = m_label;
     m_label = label.isEmpty() ? shortId(m_sessionId) : label;
-    m_activeWindow = str(view, "active_window_id");
+    // While this client's own focus_window is on its way, a view from before
+    // it would take the active window back: it keeps the one asked for.
+    const QString wasActive = m_activeWindow;
+    const QString serverActive = str(view, "active_window_id");
+    if (m_focusRequests == 0)
+        m_activeWindow = serverActive;
 
     // Block labels, wherever the view has them (tiled or floating): a pane's
     // title until its program sets one.
@@ -580,6 +588,13 @@ void RexSession::applyView(const QJsonObject &view)
                 if (it != m_blocks.end())
                     setOwner(it->second.get(), str(bo, "owner"));
             }
+    // The active window changed elsewhere: shown here too.
+    const bool follow = m_viewApplied && m_focusRequests == 0 && !serverActive.isEmpty() && serverActive != wasActive;
+    m_viewApplied = true;
+    if (follow)
+        if (TerminalTab *tab = tabForWindow(serverActive))
+            emit activeWindowChanged(tab);
+
     if (m_windows.isEmpty())
         endIfEmpty();
     else if (!oldLabel.isEmpty() && oldLabel != m_label)
@@ -613,6 +628,11 @@ QRect RexSession::floatingFrame(const QRectF &bounds, const QSize &area, QSize *
 
 void RexSession::layoutWindow(Window &w)
 {
+    // Laying out what the server has: a pane made active on the way (the
+    // first one added, before the server's focus is applied) isn't news to
+    // send back. Sent, it moved the focus, and the active window, for every
+    // client whenever another attached.
+    const QScopedValueRollback serverFocus(m_followingFocus, true);
     const QSize cell = cellSize();
     const QSize chrome = paneChrome();
     const QSize area = windowArea(w);
@@ -751,9 +771,7 @@ void RexSession::layoutWindow(Window &w)
     if (Block *fb = w.focusedBlock.isEmpty() || !m_blocks.count(w.focusedBlock) ? nullptr : block(w.focusedBlock);
         fb && fb->pane && w.tab->panes().contains(fb->pane.data()) && w.tab->activePane() != fb->pane) {
         const bool hadFocus = w.tab->isAncestorOf(QApplication::focusWidget());
-        m_followingFocus = true;
         w.tab->setActivePane(fb->pane, hadFocus);
-        m_followingFocus = false;
     }
 
     // Each block the size its pane has; a block's stream opens once it has
@@ -1768,8 +1786,13 @@ void RexSession::windowShown(TerminalTab *tab)
     if (!w || m_finished || w->id == m_activeWindow)
         return;
     m_activeWindow = w->id;  // asked; the view will say
+    ++m_focusRequests;
     m_control->request(QStringLiteral("session.focus_window"),
-                       QJsonObject{{QStringLiteral("session_id"), m_sessionId}, {QStringLiteral("window_id"), w->id}});
+                       QJsonObject{{QStringLiteral("session_id"), m_sessionId}, {QStringLiteral("window_id"), w->id}},
+                       [self = QPointer<RexSession>(this)](const QJsonObject &, const QJsonObject &) {
+                           if (self)
+                               self->m_focusRequests = qMax(0, self->m_focusRequests - 1);
+                       });
 }
 
 bool RexSession::isFloating(const TerminalWidget *pane) const

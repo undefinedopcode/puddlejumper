@@ -198,6 +198,7 @@ struct Client
     RexSession *session = nullptr;
     QList<QPointer<TerminalTab>> tabs;
     QHash<TerminalTab *, QString> names;
+    QList<QPointer<TerminalTab>> followed;   // activeWindowChanged, in order
     QString ended;
     bool hasEnded = false;
 
@@ -223,6 +224,7 @@ struct Client
         QObject::connect(session, &RexSession::tabRenamed, [this](TerminalTab *tab, const QString &name) {
             names.insert(tab, name);
         });
+        QObject::connect(session, &RexSession::activeWindowChanged, [this](TerminalTab *tab) { followed << tab; });
         QObject::connect(session, &RexSession::tabRemoved, [this](TerminalTab *tab) {
             tabs.removeAll(tab);
             names.remove(tab);
@@ -242,6 +244,7 @@ struct Client
         session = nullptr;
         tabs.clear();
         names.clear();
+        followed.clear();
         hasEnded = false;
         ended.clear();
     }
@@ -1428,6 +1431,60 @@ int main(int argc, char *argv[])
         check(waitFor([&] { return c.names.value(only) == QLatin1String("all floating"); }),
               QStringLiteral("a change to the window"));
         check(holder && pane->parentWidget() == holder, QStringLiteral("not rebuilt for it"));
+    }
+
+    // ---- The server's active window, changed by another client or a
+    // script (session.focus_window, a block focused in another window):
+    // followed, by every client showing the session; not for a client's own
+    // change, nor when it attaches.
+    if (c.tabs.size() == 2) {
+        const auto active = [&] { return server.view(sid).value(QLatin1String("active_window_id")).toString(); };
+        const auto settle = [](int ms) { waitFor([] { return false; }, ms); };
+        QString first, other;
+        for (const QJsonValue &w : server.view(sid).value(QLatin1String("windows")).toArray())
+            (first.isEmpty() ? first : other) = w.toObject().value(QLatin1String("window_id")).toString();
+        TerminalTab *firstTab = c.session->tabForWindow(first), *otherTab = c.session->tabForWindow(other);
+        // Start on the first window, as this client asks.
+        c.session->windowShown(firstTab);
+        waitFor([&] { return active() == first; });
+        settle(150);
+        c.followed.clear();
+        Client e;
+        e.open(url, sid, settings, profile);
+        check(waitFor([&] { return e.tabs.size() == 2; }), QStringLiteral("follow: another client attached"));
+        settle(150);
+        check(e.followed.isEmpty(), QStringLiteral("follow: nothing when attaching"));
+
+        server.call(QStringLiteral("session.focus_window"),
+                    QJsonObject{{QStringLiteral("session_id"), sid}, {QStringLiteral("window_id"), other}});
+        check(waitFor([&] { return !c.followed.isEmpty() && !e.followed.isEmpty(); })
+                  && c.followed.last() == otherTab && e.followed.last() == e.session->tabForWindow(other),
+              QStringLiteral("follow: focus_window elsewhere shows that window, in both clients"));
+
+        // Its own change: asked for, not followed back.
+        c.followed.clear();
+        c.session->windowShown(firstTab);
+        check(waitFor([&] { return active() == first; }), QStringLiteral("follow: this client's own change reaches the server"));
+        settle(200);
+        check(c.followed.isEmpty(), QStringLiteral("follow: not followed back (%1)").arg(c.followed.size()));
+        check(e.followed.size() == 2 && e.followed.last() == e.session->tabForWindow(first),
+              QStringLiteral("follow: the other client follows it"));
+
+        // Quick changes here: no view from before them takes the window back.
+        c.session->windowShown(otherTab);
+        c.session->windowShown(firstTab);
+        c.session->windowShown(otherTab);
+        check(waitFor([&] { return active() == other; }), QStringLiteral("follow: quick changes, the last wins"));
+        settle(250);
+        check(c.followed.isEmpty(), QStringLiteral("follow: quick changes not followed back (%1)").arg(c.followed.size()));
+
+        // A block focused in another window brings its window, and the pane.
+        TerminalWidget *pane = firstTab->panes().first();
+        server.call(QStringLiteral("session.focus_block"),
+                    QJsonObject{{QStringLiteral("session_id"), sid}, {QStringLiteral("block_id"), c.session->blockId(pane)}});
+        check(waitFor([&] { return !c.followed.isEmpty() && c.followed.last() == firstTab && firstTab->activePane() == pane; }),
+              QStringLiteral("follow: focus_block in another window shows it, that pane active"));
+        e.close();
     }
 
     // ---- A window moved into another session (session.transfer_window),
