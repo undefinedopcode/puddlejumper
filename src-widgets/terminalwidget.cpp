@@ -304,6 +304,8 @@ void TerminalWidget::applyAppearance()
     }
     if (resolved.isEmpty())
         resolved = scheme;
+    // Colours that read too faintly on the background, lifted.
+    resolved = ColorSchemeFile::minimumContrastFile(resolved, a.minimumContrast);
 
     /*
      * A live stand-in (used so an in-place scheme edit bypasses qtermwidget's

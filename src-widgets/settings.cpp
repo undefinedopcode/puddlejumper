@@ -27,6 +27,7 @@ constexpr auto kTabLayout   = "appearance/tabLayout";
 constexpr auto kSidebarCompact = "appearance/sidebarCompact";
 constexpr auto kSidebarGroupBy = "appearance/sidebarGroupBy";
 constexpr auto kOpacity        = "appearance/opacity";
+constexpr auto kMinimumContrast = "appearance/minimumContrast";
 constexpr auto kCursorShape    = "appearance/cursorShape";
 constexpr auto kTerminalMargin = "appearance/terminalMargin";
 constexpr auto kBidi           = "appearance/bidi";
@@ -133,6 +134,8 @@ void Settings::load()
         qBound(0, m_settings.value(kPaneGap, m_appearance.paneGap).toInt(), 32);
     m_appearance.opacity =
         m_settings.value(kOpacity, m_appearance.opacity).toDouble();
+    m_appearance.minimumContrast =
+        qBound(1.0, m_settings.value(kMinimumContrast, m_appearance.minimumContrast).toDouble(), 7.0);
 
     m_scrolling.scrollback =
         m_settings.value(kScrollback, m_scrolling.scrollback).toInt();
@@ -411,6 +414,16 @@ void Settings::setOpacity(double v)
     if (qFuzzyCompare(m_appearance.opacity, v)) return;
     m_appearance.opacity = v;
     m_settings.setValue(kOpacity, v);
+    m_settings.sync();
+    emit appearanceChanged();
+}
+
+void Settings::setMinimumContrast(double v)
+{
+    v = qBound(1.0, v, 7.0);
+    if (qFuzzyCompare(m_appearance.minimumContrast, v)) return;
+    m_appearance.minimumContrast = v;
+    m_settings.setValue(kMinimumContrast, v);
     m_settings.sync();
     emit appearanceChanged();
 }

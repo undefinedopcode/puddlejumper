@@ -18,7 +18,7 @@ constexpr int kCardHeight = 92;
 constexpr int kGap = 10;
 constexpr int kRadius = 8;
 
-enum { ColoursRole = Qt::UserRole + 1 };
+enum { ColoursRole = Qt::UserRole + 1, NameRole };
 
 /* A card: the scheme's own background with a prompt line and its swatches,
  * the name under it. */
@@ -116,7 +116,8 @@ public:
     }
 };
 
-QVector<QColor> coloursOf(const QString &name, const QPalette &palette)
+// As a terminal shows it: with minimum contrast's lifted colours.
+QVector<QColor> coloursOf(const QString &name, const QPalette &palette, double minimumContrast)
 {
     ColorSchemeFile scheme = name == ColorSchemeFile::systemName() ? ColorSchemeFile::systemScheme(palette)
                                                                     : ColorSchemeFile::defaultScheme();
@@ -125,7 +126,7 @@ QVector<QColor> coloursOf(const QString &name, const QPalette &palette)
         if (file.isEmpty() || !scheme.load(file))
             return {};
     }
-    return scheme.colors;
+    return scheme.withMinimumContrast(minimumContrast).colors;
 }
 
 } // namespace
@@ -153,7 +154,7 @@ SchemeGallery::SchemeGallery(QWidget *parent)
 
     connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &index) {
         if (!m_quiet && index.isValid())
-            emit chosen(index.data(Qt::DisplayRole).toString());
+            emit chosen(index.data(NameRole).toString());
     });
 }
 
@@ -164,12 +165,14 @@ void SchemeGallery::setSchemes(const QStringList &names)
     m_model->clear();
     m_names.clear();
     for (const QString &name : names) {
-        const QVector<QColor> colours = coloursOf(name, palette());
+        const QVector<QColor> colours = coloursOf(name, palette(), m_minimumContrast);
         if (colours.size() < ColorSchemeFile::RoleCount)
             continue;   // a file that doesn't read: not worth a broken card
-        auto *item = new QStandardItem(name);
+        // Labelled by its description; known by its name.
+        auto *item = new QStandardItem(ColorSchemeFile::displayName(name));
+        item->setData(name, NameRole);
         item->setData(QVariant::fromValue(colours), ColoursRole);
-        item->setToolTip(name);
+        item->setToolTip(item->text());
         item->setEditable(false);
         m_model->appendRow(item);
         m_names << name;
@@ -196,10 +199,19 @@ void SchemeGallery::setCurrent(const QString &name)
     m_quiet = false;
 }
 
+void SchemeGallery::setMinimumContrast(double ratio)
+{
+    if (qFuzzyCompare(ratio, m_minimumContrast))
+        return;
+    m_minimumContrast = ratio;
+    for (int row = 0; row < m_names.size(); ++row)
+        m_model->item(row)->setData(QVariant::fromValue(coloursOf(m_names.at(row), palette(), ratio)), ColoursRole);
+}
+
 QString SchemeGallery::current() const
 {
     const QModelIndex index = currentIndex();
-    return index.isValid() ? index.data(Qt::DisplayRole).toString() : QString();
+    return index.isValid() ? index.data(NameRole).toString() : QString();
 }
 
 QSize SchemeGallery::sizeHint() const
@@ -218,6 +230,6 @@ void SchemeGallery::changeEvent(QEvent *event)
     if (event->type() == QEvent::PaletteChange) {
         const int row = int(m_names.indexOf(ColorSchemeFile::systemName()));
         if (row >= 0)
-            m_model->item(row)->setData(QVariant::fromValue(coloursOf(m_names.at(row), palette())), ColoursRole);
+            m_model->item(row)->setData(QVariant::fromValue(coloursOf(m_names.at(row), palette(), m_minimumContrast)), ColoursRole);
     }
 }

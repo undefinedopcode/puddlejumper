@@ -336,6 +336,17 @@ QString ColorSchemeFile::findSchemeFile(const QString &name)
     return QString();
 }
 
+QString ColorSchemeFile::displayName(const QString &name)
+{
+    if (name == systemName())
+        return name;   // its description says more than a card's label fits
+    ColorSchemeFile s;
+    const QString file = findSchemeFile(name);
+    if (file.isEmpty() || !s.load(file) || s.description.trimmed().isEmpty())
+        return name;
+    return s.description.trimmed();
+}
+
 bool ColorSchemeFile::isUserScheme(const QString &name)
 {
     if (name.isEmpty())
@@ -507,6 +518,109 @@ ColorSchemeFile ColorSchemeFile::systemScheme(const QPalette &palette)
         s.colors[Color7Intense] = readable(back.L - 0.10, tint, th, bg, false, 1.4);
     }
     return s;
+}
+
+ColorSchemeFile ColorSchemeFile::withMinimumContrast(double ratio) const
+{
+    ColorSchemeFile s = *this;
+    if (ratio <= 1.0 || colors.size() != RoleCount)
+        return s;
+    const QColor bg = colors[Background];
+    const bool dark = luminance(bg) < luminance(colors[Foreground]);
+    QVector<int> roles = {Foreground, ForegroundIntense, Color0Intense};
+    for (int i = 1; i <= 6; ++i)
+        roles << Color0 + i << Color0Intense + i;
+    if (dark)
+        roles << Color7 << Color7Intense;
+    else
+        roles << Color0;
+    for (int role : roles) {
+        const QColor c = colors[role];
+        if (contrast(c, bg) >= ratio)
+            continue;
+        // In whole 8-bit steps, as a scheme file holds it, and still
+        // reading at `ratio` once rounded.
+        const Lab lab = toLab(c);
+        QColor lifted;
+        for (double want = ratio; want < ratio + 0.2; want += 0.01) {
+            lifted = QColor(readable(lab.L, chromaOf(lab), hueOf(lab), bg, dark, want).rgb());
+            if (contrast(lifted, bg) >= ratio)
+                break;
+        }
+        s.colors[role] = lifted;
+    }
+    return s;
+}
+
+QString ColorSchemeFile::minimumContrastFile(const QString &path, double ratio)
+{
+    if (ratio <= 1.0)
+        return path;
+    // As qtermwidget reads it: what the file leaves out is the default table.
+    ColorSchemeFile scheme = defaultScheme();
+    if (!scheme.load(path))
+        return path;
+    const ColorSchemeFile lifted = scheme.withMinimumContrast(ratio);
+    if (lifted.colors == scheme.colors)
+        return path;
+
+    QByteArray key = path.toUtf8();
+    for (const QColor &c : lifted.colors)
+        key += c.name().toLatin1();
+    const QString base = QStringLiteral("_contrast_") + QString::fromLatin1(
+        QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex().left(12));
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                        + QStringLiteral("/color-schemes");
+    const QString out = dir + QLatin1Char('/') + base + QStringLiteral(".colorscheme");
+    if (QFile::exists(out))
+        return out;
+    QFile in(path);
+    if (!QDir().mkpath(dir) || !in.open(QIODevice::ReadOnly | QIODevice::Text))
+        return path;
+
+    // The original, its Color= lines for the lifted colours rewritten.
+    QStringList lines = QString::fromUtf8(in.readAll()).split(QLatin1Char('\n'));
+    QVector<bool> written(RoleCount, false);
+    int role = -1;
+    for (QString &line : lines) {
+        const QString t = line.trimmed();
+        if (t.startsWith(QLatin1Char('[')) && t.endsWith(QLatin1Char(']'))) {
+            role = -1;
+            for (int i = 0; i < RoleCount; ++i)
+                if (t.mid(1, t.size() - 2).trimmed().compare(QLatin1String(kRoleKeys[i]), Qt::CaseInsensitive) == 0)
+                    role = i;
+            continue;
+        }
+        if (role < 0 || lifted.colors[role] == scheme.colors[role])
+            continue;
+        const int eq = t.indexOf(QLatin1Char('='));
+        if (eq > 0 && t.left(eq).trimmed().compare(QLatin1String("Color"), Qt::CaseInsensitive) == 0) {
+            const QColor c = lifted.colors[role];
+            line = QStringLiteral("Color=%1,%2,%3").arg(c.red()).arg(c.green()).arg(c.blue());
+            written[role] = true;
+        }
+    }
+    // A colour the file left out (the default table's) gets a section.
+    for (int i = 0; i < RoleCount; ++i) {
+        if (written[i] || lifted.colors[i] == scheme.colors[i])
+            continue;
+        const QColor c = lifted.colors[i];
+        lines << QStringLiteral("[%1]").arg(QLatin1String(kRoleKeys[i]))
+              << QStringLiteral("Color=%1,%2,%3").arg(c.red()).arg(c.green()).arg(c.blue()) << QString();
+    }
+    QFile f(out);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return path;
+    f.write(lines.join(QLatin1Char('\n')).toUtf8());
+    return f.error() == QFile::NoError ? out : path;
+}
+
+void ColorSchemeFile::removeContrastFiles()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                        + QStringLiteral("/color-schemes");
+    for (const QFileInfo &old : QDir(dir).entryInfoList({QStringLiteral("_contrast_*.colorscheme")}, QDir::Files))
+        QFile::remove(old.absoluteFilePath());
 }
 
 QString ColorSchemeFile::systemSchemeFile()

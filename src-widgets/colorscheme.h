@@ -116,6 +116,10 @@ struct ColorSchemeFile
      */
     static QString findSchemeFile(const QString &name);
 
+    /* What to call a scheme in lists: its file's description ("Rosé Pine
+     * Dawn" for RosePineDawn), else its name. */
+    static QString displayName(const QString &name);
+
     /*
      * Is this scheme one of the user's own (i.e. a file in userSchemeDir)?
      *
@@ -149,4 +153,26 @@ struct ColorSchemeFile
 
     /* WCAG's contrast ratio of two colours, 1 to 21. */
     static double contrast(const QColor &a, const QColor &b);
+
+    /*
+     * Minimum contrast (Settings' minimumContrast): this scheme with each
+     * colour that reads below `ratio` against the background made lighter
+     * (on a dark background) or darker (on a light one), its hue kept, until
+     * it does. The text, its bold form and the six colours with their bright
+     * forms, and bright black (the grey of comments); black on a dark
+     * background and white on a light one are left, as programs fill bars
+     * with them. A ratio of 1 or less changes nothing.
+     */
+    ColorSchemeFile withMinimumContrast(double ratio) const;
+
+    /*
+     * The scheme file a terminal should load for `path` at `ratio`: `path`
+     * itself when nothing falls short, else a copy in the cache with the
+     * colours lifted, named by its colours (qtermwidget never reloads a
+     * name it has seen). Only its Color= lines differ from the original, so
+     * what ColorSchemeFile doesn't model (Bold=, random hues) is kept.
+     */
+    static QString minimumContrastFile(const QString &path, double ratio);
+    /* Remove the copies minimumContrastFile() made, at startup. */
+    static void removeContrastFiles();
 };

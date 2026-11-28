@@ -10,6 +10,9 @@
 #include "settings.h"
 #include "terminaltab.h"
 #include "terminalwidget.h"
+#include "colorscheme.h"
+
+#include <TerminalDisplay.h>
 
 #include <QApplication>
 #include <QEventLoop>
@@ -102,6 +105,35 @@ int main(int argc, char **argv)
               mode + QStringLiteral("beside the one it was split from: %1 / %2").arg(second->width()).arg(fourth->width()));
         if (cards)
             check(first->isCardShown() && fifth->isCardShown(), mode + QStringLiteral("split panes are cards"));
+    }
+
+    // Minimum contrast reaches a pane: Linux's blue (1.8:1 on black) lifted
+    // at 3:1, as the scheme has it when off.
+    {
+        const double was = settings.appearance().minimumContrast;
+        const QString wasScheme = settings.appearance().colorScheme;
+        auto *pane = makePane();
+        TerminalTab tab(pane);
+        tab.resize(600, 400);
+        tab.show();
+        settle();
+        auto blue = [&]() {
+            auto *d = pane->findChild<Konsole::TerminalDisplay *>();
+            return d ? d->colorTable()[2 + 4].color : QColor();
+        };
+        settings.setColorScheme(QStringLiteral("Linux"));
+        settings.setMinimumContrast(1.0);
+        pane->applyAppearance();
+        settle();
+        check(blue() == QColor(24, 24, 178), QStringLiteral("off: Linux's own blue, %1").arg(blue().name()));
+        settings.setMinimumContrast(3.0);
+        pane->applyAppearance();
+        settle();
+        check(ColorSchemeFile::contrast(blue(), Qt::black) >= 3.0,
+              QStringLiteral("3:1: the blue lifted, %1 at %2:1").arg(blue().name()).arg(ColorSchemeFile::contrast(blue(), Qt::black)));
+        check(pane->appliedColorScheme() == QStringLiteral("Linux"), QStringLiteral("still called Linux: %1").arg(pane->appliedColorScheme()));
+        settings.setMinimumContrast(was);
+        settings.setColorScheme(wasScheme);
     }
 
     std::printf(failures ? "%d failure(s)\n" : "test-localpanes: all passed\n", failures);

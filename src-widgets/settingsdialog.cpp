@@ -19,6 +19,8 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+
+#include <cmath>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -441,7 +443,23 @@ QWidget *SettingsDialog::buildColoursPage()
     connect(m_editSchemeBtn, &QToolButton::clicked, this, &SettingsDialog::editColorScheme);
     layout->addLayout(editRow);
 
-    QFormLayout *background = addGroup(layout, tr("Background"));
+    QFormLayout *background = addGroup(layout, tr("Readability"));
+    // Minimum contrast: colours that read too faintly on the background,
+    // lifted (keeping their hue), in any scheme.
+    m_minimumContrastBox = new QComboBox(page);
+    m_minimumContrastBox->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_minimumContrastBox->addItem(tr("Off (as the scheme has it)"), 1.0);
+    m_minimumContrastBox->addItem(tr("3:1"), 3.0);
+    m_minimumContrastBox->addItem(tr("4.5:1"), 4.5);
+    m_minimumContrastBox->setToolTip(tr("Text and colours that read below this against the background are made "
+                                        "lighter or darker, keeping their hue"));
+    connect(m_minimumContrastBox, &QComboBox::currentIndexChanged, this, [this](int i) {
+        const double ratio = m_minimumContrastBox->itemData(i).toDouble();
+        m_settings.setMinimumContrast(ratio);
+        m_schemeBox->setMinimumContrast(ratio);
+    });
+    background->addRow(tr("Minimum contrast"), m_minimumContrastBox);
+
     // Background opacity, 30-100% so the text can never vanish entirely.
     auto *opRow = new QWidget(page);
     auto *opLayout = new QHBoxLayout(opRow);
@@ -1173,7 +1191,7 @@ void SettingsDialog::reloadProfileSchemeBox(const QString &selectName)
     m_profileScheme->clear();
     m_profileScheme->addItem(tr("Inherit"), QString());
     for (const QString &s : ColorSchemeFile::allSchemeNames())
-        m_profileScheme->addItem(s, s);
+        m_profileScheme->addItem(ColorSchemeFile::displayName(s), s);
 
     int index = m_profileScheme->findData(target);
     if (index < 0)
@@ -1194,6 +1212,16 @@ void SettingsDialog::syncFromSettings()
         if (m_settings.isLiveScheme(scheme))
             scheme = m_settings.liveSchemeRealName();
         m_schemeBox->setCurrent(scheme);
+    }
+    {
+        // The nearest of the choices offered.
+        int best = 0;
+        for (int i = 1; i < m_minimumContrastBox->count(); ++i)
+            if (std::abs(m_minimumContrastBox->itemData(i).toDouble() - a.minimumContrast)
+                < std::abs(m_minimumContrastBox->itemData(best).toDouble() - a.minimumContrast))
+                best = i;
+        m_minimumContrastBox->setCurrentIndex(best);
+        m_schemeBox->setMinimumContrast(a.minimumContrast);
     }
     const int pct = qRound(a.opacity * 100);
     m_opacitySlider->setValue(pct);

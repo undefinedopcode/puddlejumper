@@ -146,6 +146,19 @@ The build also defines `HAVE_UTMPX` on macOS (in our `CMakeLists.txt`, not the
 sources): it has only the utmpx API, and `kpty.cpp` otherwise falls back to
 utmp functions that don't exist there.
 
+## Colour schemes
+
+`lib/color-schemes/` has more schemes than upstream's: CatppuccinMocha,
+CatppuccinMacchiato, CatppuccinFrappe, CatppuccinLatte, GruvboxDark,
+GruvboxLight, TokyoNight, TokyoNightDay, Dracula, OneDark, OneLight, RosePine,
+RosePineDawn, Kanagawa, EverforestDark, EverforestLight, GitHubDark,
+GitHubLight, SelenizedDark and SelenizedLight. Each file's header names the
+colours' source and licence. And in upstream's BlackOnWhite,
+BlackOnLightYellow and BlackOnRandomLight, the six colours and their bright
+forms that read below 4.5:1 (bright: 3:1) on the background are darkened to
+it, keeping their hues; only those `Color=` lines differ. Keep both when
+updating.
+
 ## Updating
 
 Diff this tree against the upstream tag it came from, re-apply the

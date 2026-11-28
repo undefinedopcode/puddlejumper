@@ -139,6 +139,7 @@ private:
     // Appearance.
     SchemeGallery *m_schemeBox = nullptr;
     QToolButton *m_editSchemeBtn = nullptr;
+    QComboBox *m_minimumContrastBox = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityLabel = nullptr;
     QComboBox *m_fontBox = nullptr;

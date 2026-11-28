@@ -57,6 +57,13 @@ public:
         double  opacity = 1.0;
 
         /*
+         * The least contrast (WCAG's ratio) a scheme's text and colours get
+         * against its background: 1 is the scheme as it is (off), else 3 or
+         * 4.5. A colour below it is made lighter or darker, keeping its hue.
+         */
+        double  minimumContrast = 3.0;
+
+        /*
          * Cursor glyph: 0 = block, 1 = underline, 2 = I-beam. Stored as an int
          * rather than the Konsole enum so Settings stays free of terminal
          * headers; TerminalWidget maps it onto KeyboardCursorShape.
@@ -188,6 +195,7 @@ public:
     void setSidebarCompact(bool v);
     void setSidebarGroupBy(const QString &v);
     void setOpacity(double v);
+    void setMinimumContrast(double v);
     void setCursorShape(int v);
     void setTerminalMargin(int v);
     void setBidi(bool v);

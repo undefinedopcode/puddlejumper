@@ -178,6 +178,8 @@ int main(int argc, char *argv[])
          */
         Settings::removeLiveSchemeFiles();
     }
+    // Minimum contrast's copies, made again as the schemes are used.
+    ColorSchemeFile::removeContrastFiles();
 
     // Window/taskbar icon. Embedded via qt_add_resources so it is present
     // whether the app runs from the build tree or an install prefix. Multi-size

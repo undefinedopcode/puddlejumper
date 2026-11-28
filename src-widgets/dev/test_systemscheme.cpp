@@ -2,8 +2,10 @@
  * test-systemscheme — the System colour scheme (ColorSchemeFile::
  * systemScheme()): made from a palette's base, text and accent, every
  * colour readable on its background, light and dark desktops alike, and a
- * new file when the desktop's colours change. Prints each failure; exits 1
- * if there was any.
+ * new file when the desktop's colours change. Also minimum contrast
+ * (withMinimumContrast(), minimumContrastFile()) on every bundled scheme,
+ * and the bundled light schemes readable as they are. Prints each failure;
+ * exits 1 if there was any.
  *
  * Run: ./build/test-systemscheme
  */
@@ -11,6 +13,7 @@
 #include "colorscheme.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QStandardPaths>
 #include <QTextStream>
@@ -71,6 +74,86 @@ void readable(const char *name, const QPalette &p)
 
 }
 
+// The roles minimum contrast looks after, on this background.
+QVector<int> liftedRoles(const S &s)
+{
+    const bool dark = s.colors[S::Background].lightnessF() < s.colors[S::Foreground].lightnessF();
+    QVector<int> roles = {S::Foreground, S::ForegroundIntense, S::Color0Intense};
+    for (int i = 1; i <= 6; ++i)
+        roles << S::Color0 + i << S::Color0Intense + i;
+    roles << (dark ? S::Color7 : S::Color0);
+    if (dark)
+        roles << S::Color7Intense;
+    return roles;
+}
+
+void minimumContrast()
+{
+    const QString dir = S::systemSchemeDir();
+    const QStringList files = QDir(dir).entryList({QStringLiteral("*.colorscheme")}, QDir::Files);
+    check(files.size() >= 34, QStringLiteral("%1 bundled schemes").arg(files.size()));
+    for (const QString &file : files) {
+        S s = S::defaultScheme();
+        check(s.load(dir + QLatin1Char('/') + file), QStringLiteral("%1 loads").arg(file));
+        const QColor bg = s.colors[S::Background];
+        check(s.withMinimumContrast(1.0).colors == s.colors, QStringLiteral("%1: off changes nothing").arg(file));
+        for (double ratio : {3.0, 4.5}) {
+            const S lifted = s.withMinimumContrast(ratio);
+            for (int role = 0; role < S::RoleCount; ++role) {
+                const QColor was = s.colors[role], now = lifted.colors[role];
+                const QString what = QStringLiteral("%1 at %2: %3 %4 -> %5").arg(file).arg(ratio)
+                                         .arg(S::roleLabel(role), was.name(), now.name());
+                if (!liftedRoles(s).contains(role) || S::contrast(was, bg) >= ratio) {
+                    check(now == was, what + QStringLiteral(" changed"));
+                    continue;
+                }
+                check(S::contrast(now, bg) >= ratio - 0.01, what + QStringLiteral(" is %1:1").arg(S::contrast(now, bg)));
+                // The hue kept, for a colour that has one.
+                if (was.hslSaturationF() > 0.3 && now.hslSaturationF() > 0.3) {
+                    const double d = std::fabs(was.hslHueF() - now.hslHueF()) * 360;
+                    check(std::min(d, 360 - d) < 25, what + QStringLiteral(" changed hue"));
+                }
+            }
+        }
+    }
+
+    // The light schemes read as they are: colours 4.5:1, bright ones 3:1.
+    for (const char *name : {"BlackOnWhite", "BlackOnLightYellow", "BlackOnRandomLight"}) {
+        S s = S::defaultScheme();
+        s.load(S::findSchemeFile(QLatin1String(name)));
+        for (int i = 1; i <= 6; ++i) {
+            check(S::contrast(s.colors[S::Color0 + i], s.colors[S::Background]) >= 4.5,
+                  QStringLiteral("%1: %2").arg(QLatin1String(name), S::roleLabel(S::Color0 + i)));
+            check(S::contrast(s.colors[S::Color0Intense + i], s.colors[S::Background]) >= 3.0,
+                  QStringLiteral("%1: %2").arg(QLatin1String(name), S::roleLabel(S::Color0Intense + i)));
+        }
+    }
+    for (const char *name : {"CatppuccinMocha", "CatppuccinMacchiato", "CatppuccinFrappe", "CatppuccinLatte",
+                             "GruvboxDark", "GruvboxLight", "TokyoNight", "TokyoNightDay", "Dracula", "OneDark",
+                             "OneLight", "RosePine", "RosePineDawn", "Kanagawa", "EverforestDark",
+                             "EverforestLight", "GitHubDark", "GitHubLight", "SelenizedDark", "SelenizedLight"})
+        check(S::allSchemeNames().contains(QLatin1String(name)), QStringLiteral("%1 offered").arg(QLatin1String(name)));
+
+    // The file: the original's other lines kept (Nord's Bold=true), the
+    // lifted colours in it, the same one each time; the scheme itself when
+    // nothing falls short or it's off.
+    const QString nord = S::findSchemeFile(QStringLiteral("Nord"));
+    const QString file = S::minimumContrastFile(nord, 3.0);
+    check(file != nord && file.contains(QLatin1String("_contrast_")), QStringLiteral("Nord at 3:1 is a copy: %1").arg(file));
+    check(S::minimumContrastFile(nord, 3.0) == file, QStringLiteral("the same copy again"));
+    QFile f(file);
+    check(f.open(QIODevice::ReadOnly) && f.readAll().contains("Bold=true"), QStringLiteral("the copy keeps Bold=true"));
+    S nordScheme = S::defaultScheme(), loaded = S::defaultScheme();
+    nordScheme.load(nord);
+    loaded.load(file);
+    check(loaded.colors == nordScheme.withMinimumContrast(3.0).colors, QStringLiteral("the copy has the lifted colours"));
+    check(S::minimumContrastFile(nord, 1.0) == nord, QStringLiteral("off: the scheme itself"));
+    const QString falcon = S::findSchemeFile(QStringLiteral("Dracula"));
+    check(S::minimumContrastFile(falcon, 3.0) == falcon, QStringLiteral("Dracula already reads at 3:1: itself"));
+    S::removeContrastFiles();
+    check(!QFile::exists(file), QStringLiteral("removeContrastFiles removes it"));
+}
+
 int main(int argc, char **argv)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -111,6 +194,8 @@ int main(int argc, char **argv)
     check(!QFile::exists(a), QStringLiteral("the old file goes"));
     check(S::allSchemeNames().value(0) == S::systemName(), QStringLiteral("System first in the list"));
     QFile::remove(b);
+
+    minimumContrast();
 
     if (failures == 0)
         QTextStream(stdout) << "test-systemscheme: all passed\n";

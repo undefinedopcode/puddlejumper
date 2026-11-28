@@ -22,6 +22,8 @@ public:
      * path is matched by its basename. */
     void setCurrent(const QString &name);
     QString current() const;
+    /* Show the cards with minimum contrast's colours (Settings). */
+    void setMinimumContrast(double ratio);
 
     QSize sizeHint() const override;
 
@@ -35,4 +37,5 @@ private:
     QStandardItemModel *m_model;
     QStringList m_names;
     bool m_quiet = false;
+    double m_minimumContrast = 1.0;
 };

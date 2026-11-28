@@ -162,6 +162,7 @@ colorScheme=Nord
 fontFamily=Hack
 fontSize=18
 opacity=0.9
+minimumContrast=3
 blinkingCursor=true
 boldIntense=true
 italic=true
@@ -373,6 +374,30 @@ for the colours, 3:1 for their bright variants and for the grey of comments,
 and 7:1 for the text. Black on a dark desktop (white on a light one) stays a
 shade off the background, as TUIs use it for bars. **Edit…** on it makes a copy
 you can change.
+
+## Bundled colour schemes and minimum contrast
+
+Besides qtermwidget's own schemes, PuddleJumper bundles Catppuccin (Mocha,
+Macchiato, Frappé, Latte), Gruvbox Dark and Light, Tokyo Night and Tokyo Night
+Day, Dracula, One Dark and One Light, Rosé Pine and Rosé Pine Dawn, Kanagawa
+Wave, Everforest Dark and Light, GitHub Dark and Light, and Selenized Dark and
+Light. Each file says where its colours came from and under which licence. The
+light qtermwidget schemes (Black on White, Black on Light Yellow, Black on
+Random Light) had the dark-background ANSI colours; their colours are darkened
+to read at 4.5:1 and the bright ones at 3:1, keeping their hues.
+
+**Minimum contrast** (Settings → Colours → Readability: Off, 3:1 or 4.5:1;
+`appearance/minimumContrast`, 3 by default) applies to every scheme, your own
+included: a colour that reads below it against the background is made lighter
+(on a dark background) or darker (on a light one), keeping its hue, so
+Solarized's bright black (the background's own colour) or Linux's blue (1.8:1
+on black) can be read. It covers the text and its bold form, the six colours
+and their bright forms, and bright black; black on a dark background and white
+on a light one are left, as programs fill bars with them. The scheme cards show
+the colours you get. The terminal loads a copy of the scheme with those colours
+changed (in the cache's `color-schemes/`, named `_contrast_…`, removed at
+startup); the scheme itself, and the editor, keep the original colours. Off
+shows every scheme as its authors made it.
 
 ## Colour scheme editor
 
