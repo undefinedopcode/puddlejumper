@@ -365,3 +365,91 @@ void ColorSchemeEditor::save()
     m_overwroteExisting = existed;
     accept();
 }
+
+// ---- import ------------------------------------------------------------------
+
+SchemeImportDialog::SchemeImportDialog(const ColorSchemeImport &import, QWidget *parent)
+    : QDialog(parent)
+    , m_import(import)
+{
+    setWindowTitle(tr("Import Colour Scheme"));
+    auto *outer = new QVBoxLayout(this);
+    outer->setSpacing(10);
+
+    auto *from = new QLabel(import.format == ColorSchemeImport::Ghostty ? tr("A Ghostty theme.")
+                                                                        : tr("A Konsole colour scheme."),
+                            this);
+    from->setEnabled(false);
+    outer->addWidget(from);
+
+    auto *header = new QFormLayout;
+    m_nameEdit = new QLineEdit(ColorSchemeFile::unusedName(import.name), this);
+    m_nameEdit->setPlaceholderText(tr("Scheme name"));
+    header->addRow(tr("Name"), m_nameEdit);
+    outer->addLayout(header);
+    m_nameProblem = new QLabel(this);
+    m_nameProblem->setWordWrap(true);
+    outer->addWidget(m_nameProblem);
+
+    auto *previewBox = new QGroupBox(tr("Preview"), this);
+    auto *previewLayout = new QVBoxLayout(previewBox);
+    auto *preview = new SchemePreview(previewBox);
+    preview->setScheme(import.scheme);
+    previewLayout->addWidget(preview);
+    outer->addWidget(previewBox);
+
+    // What didn't come across, or was filled in.
+    if (!import.notes.isEmpty()) {
+        auto *notes = new QLabel(QStringLiteral("• ") + import.notes.join(QStringLiteral("\n• ")), this);
+        notes->setWordWrap(true);
+        notes->setEnabled(false);
+        notes->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        outer->addWidget(notes);
+    }
+    auto *hint = new QLabel(tr("It's saved as one of your own schemes: you can edit it, and minimum contrast applies "
+                               "to it like any other."),
+                            this);
+    hint->setWordWrap(true);
+    hint->setEnabled(false);
+    outer->addWidget(hint);
+
+    auto *buttons = new QDialogButtonBox(this);
+    m_importButton = buttons->addButton(tr("&Import"), QDialogButtonBox::AcceptRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, this, &SchemeImportDialog::save);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    outer->addWidget(buttons);
+
+    connect(m_nameEdit, &QLineEdit::textChanged, this, &SchemeImportDialog::check);
+    check();
+}
+
+void SchemeImportDialog::check()
+{
+    const QString name = m_nameEdit->text().trimmed();
+    QString problem;
+    if (name.isEmpty())
+        problem = tr("It needs a name.");
+    else if (ColorSchemeFile::allSchemeNames().contains(name, Qt::CaseInsensitive))
+        problem = tr("There is already a scheme called “%1”.").arg(name);
+    else if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) || name.startsWith(QLatin1Char('.'))
+             || name.startsWith(QLatin1Char('_')))
+        problem = tr("A name can't have / or \\ in it, or start with . or _.");
+    m_nameProblem->setText(problem);
+    m_nameProblem->setVisible(!problem.isEmpty());
+    m_importButton->setEnabled(problem.isEmpty());
+}
+
+void SchemeImportDialog::save()
+{
+    QString error;
+    const QString name = m_nameEdit->text().trimmed();
+    const QString path = m_import.save(name, &error);
+    if (path.isEmpty()) {
+        uiprompt::message(this, tr("Couldn't Import"), error);
+        return;
+    }
+    m_savedName = name;
+    m_savedPath = path;
+    accept();
+}

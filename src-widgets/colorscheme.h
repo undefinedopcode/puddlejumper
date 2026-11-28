@@ -59,6 +59,16 @@ struct ColorSchemeFile
     bool load(const QString &path);
 
     /*
+     * Read a .colorscheme's text into this scheme (as load() does, without
+     * the name). Returns how many colours it set; `found`, if given, says
+     * which roles the text had.
+     */
+    int parse(const QString &text, QVector<bool> *found = nullptr);
+
+    /* The .colorscheme text save() writes. */
+    QString toText() const;
+
+    /*
      * Write a .colorscheme file.
      *
      * Deliberately hand-written rather than QSettings: a comma-separated value
@@ -120,6 +130,9 @@ struct ColorSchemeFile
      * Dawn" for RosePineDawn), else its name. */
     static QString displayName(const QString &name);
 
+    /* A name no scheme has yet (any case): `name`, else "name 2", "name 3"… */
+    static QString unusedName(const QString &name);
+
     /*
      * Is this scheme one of the user's own (i.e. a file in userSchemeDir)?
      *
@@ -175,4 +188,33 @@ struct ColorSchemeFile
     static QString minimumContrastFile(const QString &path, double ratio);
     /* Remove the copies minimumContrastFile() made, at startup. */
     static void removeContrastFiles();
+};
+
+/*
+ * A colour scheme from another terminal's file, to import as one of the
+ * user's own: a Ghostty theme (`background = #282828`, `palette = 1=#cc241d`,
+ * as in Ghostty's themes folders) or a Konsole .colorscheme (the format
+ * qtermwidget reads; its own keys, Bold= and the like, are kept).
+ */
+struct ColorSchemeImport
+{
+    enum Format { None, Ghostty, Konsole };
+
+    Format format = None;
+    QString name;            // suggested: the file's name
+    ColorSchemeFile scheme;  // its colours, for a preview
+    QString text;            // the .colorscheme to save
+    QStringList notes;       // what didn't come across, or was filled in
+    QString error;           // why there's nothing to import; empty if there is
+
+    /* Read a file, either format (a Konsole one has [sections]). */
+    static ColorSchemeImport read(const QString &path);
+    static ColorSchemeImport fromGhostty(const QString &text, const QString &name);
+    static ColorSchemeImport fromKonsole(const QString &text, const QString &name);
+
+    /*
+     * Save it as the user's scheme `as`: its path, or empty with *error
+     * saying why (a name that's taken or can't be a file's).
+     */
+    QString save(const QString &as, QString *error = nullptr) const;
 };

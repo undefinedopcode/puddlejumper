@@ -12,6 +12,7 @@
 
 #include "colorscheme.h"
 
+class QLabel;
 class QLineEdit;
 class QPushButton;
 
@@ -102,4 +103,31 @@ private:
     QLineEdit *m_nameEdit = nullptr;
     QVector<QPushButton *> m_swatches;   // indexed by ColorSchemeFile::Role
     SchemePreview *m_preview = nullptr;
+};
+
+/*
+ * Importing a scheme from another terminal's file (ColorSchemeImport): its
+ * preview, what didn't come across, and a name for it (one no scheme has).
+ * Accepted once it is saved as one of the user's schemes.
+ */
+class SchemeImportDialog : public QDialog
+{
+    Q_OBJECT
+
+public:
+    explicit SchemeImportDialog(const ColorSchemeImport &import, QWidget *parent = nullptr);
+
+    QString savedName() const { return m_savedName; }
+    QString savedPath() const { return m_savedPath; }
+
+private:
+    void check();
+    void save();
+
+    ColorSchemeImport m_import;
+    QLineEdit *m_nameEdit = nullptr;
+    QLabel *m_nameProblem = nullptr;
+    QPushButton *m_importButton = nullptr;
+    QString m_savedName;
+    QString m_savedPath;
 };

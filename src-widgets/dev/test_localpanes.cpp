@@ -16,6 +16,7 @@
 
 #include <QApplication>
 #include <QEventLoop>
+#include <QFile>
 #include <QSplitter>
 #include <QTimer>
 
@@ -132,6 +133,33 @@ int main(int argc, char **argv)
         check(ColorSchemeFile::contrast(blue(), Qt::black) >= 3.0,
               QStringLiteral("3:1: the blue lifted, %1 at %2:1").arg(blue().name()).arg(ColorSchemeFile::contrast(blue(), Qt::black)));
         check(pane->appliedColorScheme() == QStringLiteral("Linux"), QStringLiteral("still called Linux: %1").arg(pane->appliedColorScheme()));
+
+        // An imported Ghostty theme, on a pane: its own colours when off, its
+        // faint green lifted at 3:1.
+        const ColorSchemeImport import = ColorSchemeImport::fromGhostty(
+            QStringLiteral("background = #3a3a3a\nforeground = #d0d0d0\npalette = 1=#d68787\npalette = 2=#5f865f\n"),
+            QStringLiteral("seoul256-dark"));
+        QString why;
+        const QString path = import.save(ColorSchemeFile::unusedName(QStringLiteral("seoul256-dark")), &why);
+        check(!path.isEmpty(), QStringLiteral("imported: saved %1 %2").arg(path, why));
+        auto colour = [&](int i) {
+            auto *d = pane->findChild<Konsole::TerminalDisplay *>();
+            return d ? d->colorTable()[i].color : QColor();
+        };
+        settings.setMinimumContrast(1.0);
+        settings.setColorScheme(path);
+        pane->applyAppearance();
+        settle();
+        check(colour(1) == QColor(0x3a3a3a) && colour(0) == QColor(0xd0d0d0) && colour(2 + 1) == QColor(0xd68787)
+                  && colour(2 + 2) == QColor(0x5f865f),
+              QStringLiteral("imported, off: its colours (%1 on %2)").arg(colour(0).name(), colour(1).name()));
+        settings.setMinimumContrast(3.0);
+        pane->applyAppearance();
+        settle();
+        check(ColorSchemeFile::contrast(colour(2 + 2), colour(1)) >= 3.0 && colour(2 + 1) == QColor(0xd68787),
+              QStringLiteral("imported, 3:1: its green lifted to %1, its red as it was").arg(colour(2 + 2).name()));
+        QFile::remove(path);
+
         settings.setMinimumContrast(was);
         settings.setColorScheme(wasScheme);
     }

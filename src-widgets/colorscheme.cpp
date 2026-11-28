@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QCryptographicHash>
@@ -143,10 +144,24 @@ bool ColorSchemeFile::load(const QString &path)
      * which makes "1,2,3" awkward to read back, and it collapses sections in
      * ways this simple format does not need.
      */
-    QTextStream in(&f);
+    parse(QString::fromUtf8(f.readAll()));
+
+    // The name is the filename, not anything inside the file: that is what
+    // qtermwidget uses, so the editor must agree with it.
+    name = QFileInfo(path).baseName();
+    if (description.isEmpty())
+        description = name;
+    return true;
+}
+
+int ColorSchemeFile::parse(const QString &text, QVector<bool> *found)
+{
+    if (found)
+        *found = QVector<bool>(RoleCount, false);
+    int colours = 0;
     QString section;
-    while (!in.atEnd()) {
-        const QString line = in.readLine().trimmed();
+    for (const QString &raw : text.split(QLatin1Char('\n'))) {
+        const QString line = raw.trimmed();
         if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
             continue;
 
@@ -186,18 +201,16 @@ bool ColorSchemeFile::load(const QString &path)
             } else {
                 c = QColor(value);
             }
-            if (c.isValid())
+            if (c.isValid()) {
                 colors[i] = c;
+                ++colours;
+                if (found)
+                    (*found)[i] = true;
+            }
             break;
         }
     }
-
-    // The name is the filename, not anything inside the file: that is what
-    // qtermwidget uses, so the editor must agree with it.
-    name = QFileInfo(path).baseName();
-    if (description.isEmpty())
-        description = name;
-    return true;
+    return colours;
 }
 
 bool ColorSchemeFile::save(const QString &path) const
@@ -210,7 +223,14 @@ bool ColorSchemeFile::save(const QString &path) const
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
         return false;
 
-    QTextStream out(&f);
+    f.write(toText().toUtf8());
+    return f.error() == QFile::NoError;
+}
+
+QString ColorSchemeFile::toText() const
+{
+    QString text;
+    QTextStream out(&text);
     out << "[General]\n"
         << "Description=" << (description.isEmpty() ? name : description) << "\n"
         << "Opacity=1\n"
@@ -224,7 +244,7 @@ bool ColorSchemeFile::save(const QString &path) const
             << "Transparent=false\n\n";
     }
     out.flush();
-    return f.error() == QFile::NoError;
+    return text;
 }
 
 QString ColorSchemeFile::userSchemeDir()
@@ -646,5 +666,264 @@ QString ColorSchemeFile::systemSchemeFile()
         if (!named.save(path))
             return QString();
     }
+    return path;
+}
+
+QString ColorSchemeFile::unusedName(const QString &name)
+{
+    const QStringList taken = allSchemeNames();
+    auto isTaken = [&](const QString &n) { return taken.contains(n, Qt::CaseInsensitive); };
+    if (!isTaken(name))
+        return name;
+    for (int n = 2;; ++n)
+        if (const QString candidate = QStringLiteral("%1 %2").arg(name).arg(n); !isTaken(candidate))
+            return candidate;
+}
+
+// ---- Import --------------------------------------------------------------------
+
+namespace {
+
+// A colour as Ghostty takes one: #rrggbb, rrggbb, #rgb, or an X11 name.
+QColor ghosttyColour(QString v)
+{
+    v = v.trimmed();
+    if (v.size() >= 2 && v.startsWith(QLatin1Char('"')) && v.endsWith(QLatin1Char('"')))
+        v = v.mid(1, v.size() - 2).trimmed();
+    static const QRegularExpression bareHex(QStringLiteral("^([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"));
+    if (bareHex.match(v).hasMatch())
+        v.prepend(QLatin1Char('#'));
+    else if (!v.startsWith(QLatin1Char('#')))
+        v = v.toLower().remove(QLatin1Char(' '));   // "Dark Slate Gray" → darkslategray
+    return QColor::fromString(v);
+}
+
+const QStringList &roleNames()
+{
+    static const QStringList names = [] {
+        QStringList n;
+        for (int i = 0; i < ColorSchemeFile::RoleCount; ++i)
+            n << ColorSchemeFile::roleLabel(i);
+        return n;
+    }();
+    return names;
+}
+
+} // namespace
+
+ColorSchemeImport ColorSchemeImport::read(const QString &path)
+{
+    ColorSchemeImport none;
+    QFile f(path);
+    const QString name = QFileInfo(path).completeBaseName().trimmed();
+    if (!f.open(QIODevice::ReadOnly)) {
+        none.error = QObject::tr("“%1” can't be read: %2").arg(QFileInfo(path).fileName(), f.errorString());
+        return none;
+    }
+    // A theme is a few hundred bytes.
+    if (f.size() > 256 * 1024) {
+        none.error = QObject::tr("“%1” is too big to be a colour scheme.").arg(QFileInfo(path).fileName());
+        return none;
+    }
+    const QString text = QString::fromUtf8(f.readAll());
+    static const QRegularExpression section(QStringLiteral("^\\s*\\[[^\\]]+\\]\\s*$"),
+                                            QRegularExpression::MultilineOption);
+    return section.match(text).hasMatch() ? fromKonsole(text, name) : fromGhostty(text, name);
+}
+
+ColorSchemeImport ColorSchemeImport::fromGhostty(const QString &text, const QString &name)
+{
+    ColorSchemeImport r;
+    r.format = Ghostty;
+    r.name = name.isEmpty() ? QObject::tr("Imported") : name;
+    r.scheme = ColorSchemeFile::defaultScheme();
+    QVector<bool> set(ColorSchemeFile::RoleCount, false);
+    QStringList bad, uncarried;
+    int above15 = 0, others = 0;
+    bool boldColour = false;
+
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (int n = 0; n < lines.size(); ++n) {
+        const QString line = lines[n].trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq < 0) {
+            ++others;
+            continue;
+        }
+        const QString key = line.left(eq).trimmed().toLower();
+        const QString value = line.mid(eq + 1).trimmed();
+        auto take = [&](int role, const QString &v) {
+            const QColor c = ghosttyColour(v);
+            if (!c.isValid()) {
+                bad << QObject::tr("line %1: “%2” isn't a colour").arg(n + 1).arg(v);
+                return;
+            }
+            r.scheme.colors[role] = c;
+            set[role] = true;
+        };
+        if (key == QLatin1String("palette")) {
+            const int at = value.indexOf(QLatin1Char('='));
+            bool ok = false;
+            const int index = at > 0 ? value.left(at).trimmed().toInt(&ok) : -1;
+            if (!ok || index < 0 || index > 255) {
+                bad << QObject::tr("line %1: “%2” isn't a palette entry").arg(n + 1).arg(value);
+            } else if (index > 15) {
+                ++above15;
+            } else {
+                take(index < 8 ? ColorSchemeFile::Color0 + index : ColorSchemeFile::Color0Intense + index - 8,
+                     value.mid(at + 1));
+            }
+        } else if (key == QLatin1String("background")) {
+            take(ColorSchemeFile::Background, value);
+        } else if (key == QLatin1String("foreground")) {
+            take(ColorSchemeFile::Foreground, value);
+        } else if (key == QLatin1String("bold-color")) {
+            // A colour, or "bright" (bold in the bright colours: not a colour).
+            if (ghosttyColour(value).isValid()) {
+                take(ColorSchemeFile::ForegroundIntense, value);
+                boldColour = true;
+            } else {
+                uncarried << key;
+            }
+        } else if (key.startsWith(QLatin1String("cursor-")) || key.startsWith(QLatin1String("selection-"))) {
+            uncarried << key;
+        } else {
+            ++others;
+        }
+    }
+
+    if (std::none_of(set.begin(), set.end(), [](bool b) { return b; })) {
+        r.format = None;
+        r.error = bad.isEmpty()
+                      ? QObject::tr("There are no colours in it: it isn't a Ghostty theme or a Konsole colour scheme.")
+                      : QObject::tr("There are no colours in it that can be read (%1).").arg(bad.join(QStringLiteral("; ")));
+        return r;
+    }
+    // Bold text in the text colour, as Ghostty draws it, and the background
+    // the same behind it.
+    if (!boldColour)
+        r.scheme.colors[ColorSchemeFile::ForegroundIntense] = r.scheme.colors[ColorSchemeFile::Foreground];
+    r.scheme.colors[ColorSchemeFile::BackgroundIntense] = r.scheme.colors[ColorSchemeFile::Background];
+    set[ColorSchemeFile::ForegroundIntense] = set[ColorSchemeFile::BackgroundIntense] = true;
+
+    QStringList missing;
+    for (int i = 0; i < ColorSchemeFile::RoleCount; ++i)
+        if (!set[i])
+            missing << roleNames()[i];
+    if (!missing.isEmpty())
+        r.notes << QObject::tr("It doesn't set %1: Konsole's default is used.").arg(missing.join(QStringLiteral(", ")));
+    if (!uncarried.isEmpty()) {
+        uncarried.removeDuplicates();
+        r.notes << QObject::tr("Its %1 aren't kept: a colour scheme here has no cursor or selection colours.")
+                       .arg(uncarried.join(QStringLiteral(", ")));
+    }
+    if (above15)
+        r.notes << QObject::tr("Palette entries above 15 are left out (%1).").arg(above15);
+    if (!bad.isEmpty())
+        r.notes << QObject::tr("Skipped: %1.").arg(bad.join(QStringLiteral("; ")));
+    if (others)
+        r.notes << QObject::tr("%n other setting(s) left out (only colours are imported).", nullptr, others);
+
+    r.scheme.name = r.name;
+    r.scheme.description = r.name;
+    r.text = r.scheme.toText();
+    return r;
+}
+
+ColorSchemeImport ColorSchemeImport::fromKonsole(const QString &text, const QString &name)
+{
+    ColorSchemeImport r;
+    r.format = Konsole;
+    r.name = name.isEmpty() ? QObject::tr("Imported") : name;
+    r.scheme = ColorSchemeFile::defaultScheme();
+    QVector<bool> found;
+    if (r.scheme.parse(text, &found) == 0) {
+        r.format = None;
+        r.error = QObject::tr("There are no colours in it: it isn't a Konsole colour scheme.");
+        return r;
+    }
+    r.text = text;
+    // Without its bold colours, bold text is black: they're the text's and
+    // the background's.
+    for (auto [bold, plain] : {std::pair{ColorSchemeFile::ForegroundIntense, ColorSchemeFile::Foreground},
+                               std::pair{ColorSchemeFile::BackgroundIntense, ColorSchemeFile::Background}}) {
+        if (found[bold])
+            continue;
+        const QColor c = r.scheme.colors[plain];
+        r.scheme.colors[bold] = c;
+        if (!r.text.endsWith(QLatin1Char('\n')))
+            r.text += QLatin1Char('\n');
+        r.text += QStringLiteral("\n[%1]\nColor=%2,%3,%4\n").arg(QLatin1String(ColorSchemeFile::roleKey(bold)))
+                      .arg(c.red()).arg(c.green()).arg(c.blue());
+        found[bold] = true;
+        r.notes << QObject::tr("It doesn't set %1: it's %2's, so bold text isn't black.")
+                       .arg(ColorSchemeFile::roleLabel(bold), ColorSchemeFile::roleLabel(plain).toLower());
+    }
+    QStringList missing;
+    for (int i = 0; i < ColorSchemeFile::RoleCount; ++i)
+        if (!found[i])
+            missing << roleNames()[i];
+    if (!missing.isEmpty())
+        r.notes << QObject::tr("It doesn't set %1: Konsole's default is used.").arg(missing.join(QStringLiteral(", ")));
+    r.scheme.name = r.name;
+    if (r.scheme.description.isEmpty())
+        r.scheme.description = r.name;
+    return r;
+}
+
+QString ColorSchemeImport::save(const QString &as, QString *error) const
+{
+    auto fail = [&](const QString &why) {
+        if (error)
+            *error = why;
+        return QString();
+    };
+    const QString name = as.trimmed();
+    if (format == None || text.isEmpty())
+        return fail(QObject::tr("There is nothing to import."));
+    if (name.isEmpty())
+        return fail(QObject::tr("It needs a name."));
+    if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')) || name.startsWith(QLatin1Char('.'))
+        || name.startsWith(QLatin1Char('_')))
+        return fail(QObject::tr("A name can't have / or \\ in it, or start with . or _."));
+    if (ColorSchemeFile::allSchemeNames().contains(name, Qt::CaseInsensitive))
+        return fail(QObject::tr("There is already a scheme called “%1”.").arg(name));
+    const QString path = ColorSchemeFile::userSchemePath(name);
+    if (path.isEmpty())
+        return fail(QObject::tr("There's nowhere to save it."));
+
+    // Its description is its name, in [General] (which Konsole's has).
+    QStringList lines = text.split(QLatin1Char('\n'));
+    int general = -1, description = -1, end = int(lines.size());
+    for (int i = 0; i < lines.size(); ++i) {
+        const QString t = lines[i].trimmed();
+        if (t.startsWith(QLatin1Char('[')) && t.endsWith(QLatin1Char(']'))) {
+            if (general >= 0 && end == lines.size())
+                end = i;
+            if (t.compare(QLatin1String("[General]"), Qt::CaseInsensitive) == 0)
+                general = i;
+        } else if (general >= 0 && end == lines.size()
+                   && t.section(QLatin1Char('='), 0, 0).trimmed().compare(QLatin1String("Description"), Qt::CaseInsensitive) == 0) {
+            description = i;
+        }
+    }
+    const QString line = QStringLiteral("Description=") + name;
+    if (description >= 0)
+        lines[description] = line;
+    else if (general >= 0)
+        lines.insert(general + 1, line);
+    else
+        lines << QString() << QStringLiteral("[General]") << line;
+
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return fail(QObject::tr("Its folder can't be made."));
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return fail(QObject::tr("It can't be saved: %1").arg(f.errorString()));
+    f.write(lines.join(QLatin1Char('\n')).toUtf8());
+    if (f.error() != QFile::NoError)
+        return fail(QObject::tr("It can't be saved: %1").arg(f.errorString()));
     return path;
 }

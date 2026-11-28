@@ -90,6 +90,8 @@ private:
      * the saved scheme selectable and active.
      */
     void editColorScheme();
+    /* Import a theme file (Ghostty's or Konsole's) as one of the user's schemes. */
+    void importColorScheme(const QString &path);
 
     /*
      * Rebuild the scheme combo from qtermwidget's list.
@@ -139,6 +141,7 @@ private:
     // Appearance.
     SchemeGallery *m_schemeBox = nullptr;
     QToolButton *m_editSchemeBtn = nullptr;
+    QToolButton *m_importSchemeBtn = nullptr;
     QComboBox *m_minimumContrastBox = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityLabel = nullptr;

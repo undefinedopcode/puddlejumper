@@ -3,7 +3,11 @@
 #include "cardstyle.h"
 #include "colorscheme.h"
 
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QEvent>
+#include <QMimeData>
+#include <QUrl>
 #include <QFileInfo>
 #include <QPainter>
 #include <QPainterPath>
@@ -151,6 +155,10 @@ SchemeGallery::SchemeGallery(QWidget *parent)
     verticalScrollBar()->setSingleStep(24);
     viewport()->setAutoFillBackground(false);
     setAttribute(Qt::WA_Hover);
+    // A theme file dropped on it is imported.
+    setAcceptDrops(true);
+    viewport()->setAcceptDrops(true);
+    setDragDropMode(QAbstractItemView::DropOnly);
 
     connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &index) {
         if (!m_quiet && index.isValid())
@@ -221,6 +229,45 @@ QSize SchemeGallery::sizeHint() const
     const int cellW = kCardWidth + kGap;
     const int cellH = kCardHeight + fm.height() + 8 + kGap;
     return QSize(4 * cellW + kGap + verticalScrollBar()->sizeHint().width(), 3 * cellH + kGap);
+}
+
+namespace {
+
+// The one local file a drag carries, or empty.
+QString droppedFile(const QMimeData *mime)
+{
+    if (!mime || !mime->hasUrls() || mime->urls().size() != 1 || !mime->urls().first().isLocalFile())
+        return QString();
+    return mime->urls().first().toLocalFile();
+}
+
+} // namespace
+
+void SchemeGallery::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (droppedFile(event->mimeData()).isEmpty())
+        event->ignore();
+    else
+        event->acceptProposedAction();
+}
+
+void SchemeGallery::dragMoveEvent(QDragMoveEvent *event)
+{
+    if (droppedFile(event->mimeData()).isEmpty())
+        event->ignore();
+    else
+        event->acceptProposedAction();
+}
+
+void SchemeGallery::dropEvent(QDropEvent *event)
+{
+    const QString file = droppedFile(event->mimeData());
+    if (file.isEmpty()) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    emit fileDropped(file);
 }
 
 void SchemeGallery::changeEvent(QEvent *event)

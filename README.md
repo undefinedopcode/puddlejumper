@@ -399,6 +399,32 @@ changed (in the cache's `color-schemes/`, named `_contrast_…`, removed at
 startup); the scheme itself, and the editor, keep the original colours. Off
 shows every scheme as its authors made it.
 
+## Importing colour schemes
+
+**Import** (Settings → Colours, next to **Edit…**) brings in a theme from
+another terminal as one of your own schemes: from any file, from Ghostty's
+themes folder (`~/.config/ghostty/themes`, else Ghostty's own), or from
+Konsole's (`~/.local/share/konsole`, else the system's), whichever are there.
+Dropping a file on the schemes does the same. A preview shows it first, with
+what didn't come across, and a name no scheme has yet (`seoul256-dark`, or
+`seoul256-dark 2` when that's taken). Once imported it is chosen, and it is
+yours to edit like any you made; minimum contrast applies to it as to the rest.
+
+- **Ghostty themes** (`background = #3a3a3a`, `palette = 1=#d68787`): the
+  background and text, palette 0–7 as the colours and 8–15 as their bright
+  forms, `bold-color` as the bold text colour (else bold is the text colour, as
+  in Ghostty). Colours as Ghostty takes them: `#rrggbb`, `rrggbb`, `#rgb` or an
+  X11 name. Cursor and selection colours aren't kept (a scheme here has none),
+  nor palette entries above 15 or settings other than colours; the preview
+  says which.
+- **Konsole colour schemes** (`.colorscheme`, the format PuddleJumper's own
+  schemes are in) are kept as they are, `Bold=` and the like included. One
+  without its bold text or bold background colour gets the text's or the
+  background's (else bold text is black); colours it leaves out are Konsole's
+  defaults, and the preview says which.
+
+A file with no colours in it is refused, and nothing is saved.
+
 ## Colour scheme editor
 
 **Settings → Colours** shows every scheme as a card in its own colours (its

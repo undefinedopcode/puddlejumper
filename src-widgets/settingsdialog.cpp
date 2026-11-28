@@ -25,6 +25,8 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QMenu>
+#include <QStandardPaths>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
@@ -428,12 +430,14 @@ QWidget *SettingsDialog::buildColoursPage()
         m_settings.setColorScheme(v);
     });
     connect(m_schemeBox, &QAbstractItemView::doubleClicked, this, &SettingsDialog::editColorScheme);
+    connect(m_schemeBox, &SchemeGallery::fileDropped, this, &SettingsDialog::importColorScheme);
     layout->addWidget(m_schemeBox, 1);
 
     auto *editRow = new QHBoxLayout;
     editRow->setSpacing(8);
     editRow->addWidget(makeHint(tr("System follows the desktop's colours. Your own schemes are edited in "
-                                   "place; built-in ones are copied first."), page), 1);
+                                   "place; built-in ones are copied first. Drop a Ghostty theme or a Konsole "
+                                   "scheme here to import it."), page), 1);
     m_editSchemeBtn = new QToolButton(page);
     m_editSchemeBtn->setText(tr("&Edit…"));
     m_editSchemeBtn->setIcon(appIcon("pencil"));
@@ -441,6 +445,52 @@ QWidget *SettingsDialog::buildColoursPage()
     m_editSchemeBtn->setToolTip(tr("Edit this scheme's colours"));
     editRow->addWidget(m_editSchemeBtn, 0, Qt::AlignTop);
     connect(m_editSchemeBtn, &QToolButton::clicked, this, &SettingsDialog::editColorScheme);
+
+    // Import: a theme file from another terminal, from anywhere or from
+    // where Ghostty and Konsole keep theirs (those that are here).
+    m_importSchemeBtn = new QToolButton(page);
+    m_importSchemeBtn->setText(tr("&Import"));
+    m_importSchemeBtn->setIcon(appIcon("folder-open"));
+    m_importSchemeBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_importSchemeBtn->setPopupMode(QToolButton::InstantPopup);
+    m_importSchemeBtn->setToolTip(tr("Import a Ghostty theme or a Konsole colour scheme (or drop one on the schemes)"));
+    auto *importMenu = new QMenu(m_importSchemeBtn);
+    auto chooseFrom = [this](const QString &dir) {
+        const QString file = QFileDialog::getOpenFileName(
+            this, tr("Import Colour Scheme"), dir,
+            tr("Ghostty themes and Konsole colour schemes (*)") + QStringLiteral(";;")
+                + tr("Konsole colour schemes (*.colorscheme)"));
+        if (!file.isEmpty())
+            importColorScheme(file);
+    };
+    importMenu->addAction(tr("From a &File…"), this, [chooseFrom]() {
+        chooseFrom(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+    });
+    const QString home = QDir::homePath();
+    QStringList ghostty = {qEnvironmentVariable("XDG_CONFIG_HOME", home + QStringLiteral("/.config"))
+                               + QStringLiteral("/ghostty/themes"),
+                           QStringLiteral("/usr/share/ghostty/themes"),
+                           QStringLiteral("/usr/local/share/ghostty/themes"),
+                           QStringLiteral("/Applications/Ghostty.app/Contents/Resources/ghostty/themes")};
+    QStringList konsole;
+    for (const QString &d : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
+        konsole << d + QStringLiteral("/konsole");
+    // Ghostty's themes have no extension; Konsole's folder has its profiles
+    // and bookmarks too.
+    struct Source { QString label; QStringList dirs; QString pattern; };
+    for (const Source &source : {Source{tr("From &Ghostty's Themes…"), ghostty, QStringLiteral("*")},
+                                 Source{tr("From &Konsole's Schemes…"), konsole, QStringLiteral("*.colorscheme")}}) {
+        const QString &label = source.label;
+        // The first that has any: the user's own before the system's.
+        for (const QString &dir : source.dirs) {
+            if (QDir(dir).entryList({source.pattern}, QDir::Files).isEmpty())
+                continue;
+            importMenu->addAction(label, this, [chooseFrom, dir]() { chooseFrom(dir); });
+            break;
+        }
+    }
+    m_importSchemeBtn->setMenu(importMenu);
+    editRow->addWidget(m_importSchemeBtn, 0, Qt::AlignTop);
     layout->addLayout(editRow);
 
     QFormLayout *background = addGroup(layout, tr("Readability"));
@@ -1141,6 +1191,26 @@ void SettingsDialog::editColorScheme()
     }
 
     m_settings.setColorScheme(path);
+}
+
+void SettingsDialog::importColorScheme(const QString &path)
+{
+    const ColorSchemeImport import = ColorSchemeImport::read(path);
+    if (!import.error.isEmpty()) {
+        uiprompt::message(this, tr("Couldn't Import"), import.error);
+        return;
+    }
+    SchemeImportDialog dialog(import, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    // As for an edited scheme (editColorScheme): known to the scheme manager
+    // before it's applied by path, and chosen.
+    ColorSchemeFile().load(dialog.savedPath());
+    if (const QString dir = ColorSchemeFile::userSchemeDir(); !dir.isEmpty())
+        QTermWidget::addCustomColorSchemeDir(dir);
+    reloadSchemeBox(dialog.savedName());
+    reloadProfileSchemeBox(QString());
+    m_settings.setColorScheme(dialog.savedPath());
 }
 
 void SettingsDialog::reloadSchemeBox(const QString &selectName)

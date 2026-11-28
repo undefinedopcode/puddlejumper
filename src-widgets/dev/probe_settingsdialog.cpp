@@ -8,6 +8,14 @@
 
 #include "../profiles.h"
 #include "../settingsdialog.h"
+#include "../colorschemeeditor.h"
+#include "../schemegallery.h"
+
+#include <QDropEvent>
+#include <QMenu>
+#include <QMimeData>
+#include <QToolButton>
+#include <QUrl>
 #include "../settings.h"
 #include "../serverstore.h"
 #include "../uiprompt.h"
@@ -37,7 +45,7 @@ int main(int argc, char *argv[])
     // probe-settingsdialog terminal OUT.png: the Terminal page (its Rex
     // group among them).
     if (argc > 2 && (QByteArray(argv[1]) == "servers" || QByteArray(argv[1]) == "terminal"
-                     || QByteArray(argv[1]) == "page"))
+                     || QByteArray(argv[1]) == "page" || QByteArray(argv[1]) == "import"))
         QStandardPaths::setTestModeEnabled(true);
     QApplication app(argc, argv);
 
@@ -52,6 +60,22 @@ int main(int argc, char *argv[])
             app.processEvents();
         dlg.grab().save(QString::fromLocal8Bit(argv[2]));
         settings.setRexScriptsFile(QString());
+        return 0;
+    }
+
+    // probe-settingsdialog import FILE OUT.png: the import dialog for a
+    // theme file (test-mode settings).
+    if (argc > 3 && QByteArray(argv[1]) == "import") {
+        const ColorSchemeImport import = ColorSchemeImport::read(QString::fromLocal8Bit(argv[2]));
+        if (!import.error.isEmpty()) {
+            std::fprintf(stderr, "%s\n", qPrintable(import.error));
+            return 1;
+        }
+        SchemeImportDialog dlg(import);
+        dlg.show();
+        for (int i = 0; i < 5; ++i)
+            app.processEvents();
+        dlg.grab().save(QString::fromLocal8Bit(argv[3]));
         return 0;
     }
 
@@ -119,6 +143,30 @@ int main(int argc, char *argv[])
         for (int i = 0; i < 5; ++i)
             app.processEvents();
         dlg.grab().save(QString::fromLocal8Bit(argv[3]));
+        // PROBE_IMPORT: the Import menu's entries, and whether a file
+        // dropped on the schemes reaches the import.
+        if (qEnvironmentVariableIsSet("PROBE_IMPORT")) {
+            for (QToolButton *b : dlg.findChildren<QToolButton *>())
+                if (b->menu())
+                    for (QAction *a : b->menu()->actions())
+                        std::fprintf(stderr, "menu: %s\n", qPrintable(a->text()));
+            if (auto *gallery = dlg.findChild<SchemeGallery *>()) {
+                QObject::connect(gallery, &SchemeGallery::fileDropped, [](const QString &f) {
+                    std::fprintf(stderr, "dropped: %s\n", qPrintable(f));
+                });
+                // Not on to the import: its dialog would wait for an answer.
+                QObject::disconnect(gallery, &SchemeGallery::fileDropped, &dlg, nullptr);
+                auto *mime = new QMimeData;
+                mime->setUrls({QUrl::fromLocalFile(qEnvironmentVariable("PROBE_IMPORT"))});
+                const QPoint at = gallery->viewport()->rect().center();
+                QDragEnterEvent enter(at, Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(gallery->viewport(), &enter);
+                QDropEvent drop(QPointF(at), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(gallery->viewport(), &drop);
+                std::fprintf(stderr, "enter accepted: %d, drop accepted: %d\n", enter.isAccepted(), drop.isAccepted());
+                delete mime;
+            }
+        }
         if (qEnvironmentVariableIsSet("PROBE_HINTS"))
             for (QLabel *l : dlg.findChildren<QLabel *>())
                 if (l->wordWrap() && l->isVisible())

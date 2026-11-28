@@ -29,9 +29,14 @@ public:
 
 signals:
     void chosen(const QString &name);
+    /* A file dropped on it, to import (SettingsDialog). */
+    void fileDropped(const QString &path);
 
 protected:
     void changeEvent(QEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 
 private:
     QStandardItemModel *m_model;
