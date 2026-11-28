@@ -114,7 +114,7 @@ void Settings::load()
         m_settings.value(kTabLayout, m_appearance.tabLayout).toString();
     m_appearance.sidebarCompact =
         m_settings.value(kSidebarCompact, m_appearance.sidebarCompact).toBool();
-    m_appearance.sidebarGroupBy = m_settings.value(kSidebarGroupBy).toString();
+    m_appearance.sidebarGroupBy = m_settings.value(kSidebarGroupBy, m_appearance.sidebarGroupBy).toString();
     if (!QStringList{QString(), QStringLiteral("session"), QStringLiteral("host"), QStringLiteral("kind")}
              .contains(m_appearance.sidebarGroupBy))
         m_appearance.sidebarGroupBy.clear();

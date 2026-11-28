@@ -375,7 +375,7 @@ QWidget *SettingsDialog::buildAppearancePage()
     QFormLayout *panes = addGroup(layout, tr("Panes"));
     panes->addRow(tr("Margin"), m_marginBox);
 
-    m_paneCardsBox = new QCheckBox(tr("Pane cards (experimental)"), page);
+    m_paneCardsBox = new QCheckBox(tr("Pane cards"), page);
     m_paneCardsBox->setToolTip(tr("Draw split panes as floating panes are: a rounded, faint frame "
                                   "with a small title strip"));
     connect(m_paneCardsBox, &QCheckBox::toggled, this, [this](bool v) {

@@ -81,7 +81,7 @@ Measurements are in logical pixels, using the existing constants (`kSide` 8,
 
 ## Turning it on
 
-- **Setting.** Add `appearance/sidebarCompact` (bool, default false) beside
+- **Setting.** Add `appearance/sidebarCompact` (bool, default true since the thumbnail sidebar became the default) beside
   `tabLayout` in `Settings::Appearance`, with `setSidebarCompact()` emitting
   `appearanceChanged` as the others do.
 - **Settings dialog.** Under Tabs, add a "Compact cards" checkbox below

@@ -169,11 +169,15 @@ italic=true
 antialias=true
 drawLineChars=true
 lineSpacing=0
-tabLayout=standard
+tabLayout=thumbnails
+sidebarCompact=true
+sidebarGroupBy=host
+paneCards=true
+quietFocus=true
 cursorShape=0
 terminalMargin=4
 paddingFollowsApp=true
-paneGap=4
+paneGap=8
 bidi=true
 opacity=1
 
@@ -185,9 +189,11 @@ confirmCloseWithRunningProcesses=true
 monitorActivity=false
 monitorSilence=false
 silenceTimeout=10
+tintBlockedTabs=true
+floatBlockedTabs=true
 
 [input]
-confirmMultilinePaste=false
+confirmMultilinePaste=true
 trimPastedTrailingNewlines=false
 
 [window]
@@ -269,9 +275,11 @@ Two tab presentations, switchable with the toolbar's sidebar button or View >
 Thumbnail Sidebar (`Ctrl+Shift+B`), in the settings dialog, or by setting
 `appearance/tabLayout`:
 
-- **standard** — tabs along the top (the default).
 - **thumbnails** — a left sidebar of cards, each with a live preview of that
-  terminal.
+  terminal (the default). Cards are compact by default, a small preview with
+  the title and details beside it; **Settings → Tabs & Window** turns that off
+  for full-width previews.
+- **standard** — tabs along the top.
 
 Both are puddlejumper's own, not the platform's tab bar, so they look the same on
 every desktop and on macOS: cards in the terminal scheme's colours, the current
@@ -299,7 +307,7 @@ haven't seen.
   in settings as *Group cards by*) puts the cards under a header per **session**
   (each tmux or Rex session, local tabs together, a remote desktop or web host
   each), per **host** (this computer, or the machine a tmux, Rex, VNC, RDP or
-  web tab is on), or per **kind of tab**. Groups come in the order of their
+  web tab is on; the default), or per **kind of tab**. Groups come in the order of their
   first tab and the tab order itself doesn't change; a card dragged within its
   group moves its tab. Click a header to collapse its group. The headers are
   left out while every tab is in one group.
@@ -876,7 +884,7 @@ waiting on you, failed, or done and not yet looked at. Its menu lists them,
 waiting first and the longest waiting first, with what each said and for how
 long; **File → Next Tab Needing You** (Ctrl+Shift+J) goes to each in turn.
 
-The Programs settings also have two options, off by default, for tabs waiting on you: tint
+The Programs settings also have two options, on by default, for tabs waiting on you: tint
 them amber, and move them to the front of the tabs until answered, then back
 where they were. The tab you're looking at stays put, and so does one you have
 dragged since it moved.

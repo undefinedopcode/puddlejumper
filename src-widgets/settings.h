@@ -41,13 +41,13 @@ public:
          */
         bool    drawLineChars = true;
         int     lineSpacing = 0;                // extra pixels between rows
-        QString tabLayout = QStringLiteral("standard"); // |thumbnails
+        QString tabLayout = QStringLiteral("thumbnails"); // |standard
         /* The sidebar's cards turned sideways: a small thumbnail with the
          * title and details beside it (docs/compact-sidebar.md). */
-        bool    sidebarCompact = false;
+        bool    sidebarCompact = true;
         /* The sidebar's cards under a header per group: "" (none),
          * "session", "host" or "kind". */
-        QString sidebarGroupBy;
+        QString sidebarGroupBy = QStringLiteral("host");
 
         /*
          * Terminal background opacity, 0.3..1.0. Revives the QML build's
@@ -82,13 +82,13 @@ public:
          */
         bool    bidi = true;
 
-        /* Experimental: tiled panes drawn as cards, a rounded panel with a
-         * small title strip, as floating panes are (TerminalWidget). */
-        bool    paneCards = false;
+        /* Tiled panes drawn as cards, a rounded panel with a small title
+         * strip, as floating panes are (TerminalWidget). */
+        bool    paneCards = true;
 
         /* The focused pane's frame (tiled or floating) a brighter edge like
          * the others', not the accent colour. */
-        bool    quietFocus = false;
+        bool    quietFocus = true;
 
         /* While a program on the alternate screen (an editor, say) paints
          * the window's edge in a background of its own, the margin around
@@ -97,7 +97,7 @@ public:
 
         /* The gap between split panes, in pixels, and round the outside of
          * the panes while they're framed (split, or a tmux or Rex tab). */
-        int     paneGap = 4;
+        int     paneGap = 8;
     };
 
     struct Scrolling {
@@ -150,8 +150,8 @@ public:
          * status colour, and moved to the front of the tabs until it's
          * answered, then back where it was.
          */
-        bool    tintBlockedTabs = false;
-        bool    floatBlockedTabs = false;
+        bool    tintBlockedTabs = true;
+        bool    floatBlockedTabs = true;
 
         /*
          * Reopen the workspaces and tabs that were open at quit: their
@@ -167,13 +167,13 @@ public:
         bool    resumePrograms = true;
 
         /*
-         * Paste handling (QTermWidget's own options). Both off by default,
-         * which is what the library does. These are input behaviour rather
+         * Paste handling (QTermWidget's own options). A paste of several
+         * lines asks first (the library doesn't); trailing newlines are kept. These are input behaviour rather
          * than scrolling, but live here because they are applied with the rest
          * of this struct by TerminalWidget::applyScrolling(); their keys are
          * under input/.
          */
-        bool    confirmMultilinePaste = false;
+        bool    confirmMultilinePaste = true;
         bool    trimPastedTrailingNewlines = false;
     };
 
