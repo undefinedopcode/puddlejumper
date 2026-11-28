@@ -941,7 +941,7 @@ void RexSession::onSnapshot(Block *b, const GhosttySnapshot::Snapshot &snapshot)
     // The replay resets the screen, history included, so a later snapshot
     // (a resync, or after the stream couldn't be resumed) rebuilds the pane.
     b->pane->setScreenSize(b->screen.width(), b->screen.height());
-    b->pane->feed(GhosttySnapshot::replay(snapshot));
+    b->pane->feedRedraw(GhosttySnapshot::replay(snapshot));
     if (b->via)
         b->via->resynced();
     showFollowing(b);

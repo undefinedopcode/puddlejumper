@@ -138,10 +138,20 @@ void Emulation::setScreen(int n)
   _currentScreen = _screen[n & 1];
   if (_currentScreen != old)
   {
+     // puddlejumper: a program's clear is forgotten when it leaves the
+     // alternate screen; the next one says its own.
+     if (old == _screen[1])
+         old->forgetCleared();
      // tell all windows onto this emulation to switch to the newly active screen
      for(ScreenWindow* window : std::as_const(_windows))
          window->setScreen(_currentScreen);
   }
+}
+
+void Emulation::forgetCleared()
+{
+    _screen[0]->forgetCleared();
+    _screen[1]->forgetCleared();
 }
 
 void Emulation::clearHistory()

@@ -283,6 +283,12 @@ void QTermWidget::feedData(const QByteArray &data)
     m_impl->m_session->receiveExternalData(data.constData(), int(data.size()));
 }
 
+void QTermWidget::feedRedraw(const QByteArray &data)
+{
+    feedData(data);
+    m_impl->m_session->emulation()->forgetCleared();
+}
+
 void QTermWidget::setFixedTerminalSize(int columns, int lines)
 {
     m_impl->m_session->setFixedTerminalSize(columns, lines);

@@ -142,6 +142,25 @@ with a `puddlejumper:` comment.
     `QChar::category(c)`. And U+10EEEE, a private-use character, always takes
     one cell.
 
+15. **The margin can follow a full-screen program's background.**
+    `TerminalDisplay::setPaddingFollowsApp()` and `appBackground()` /
+    `appBackgroundChanged()`. Only on the alternate screen. The colour comes
+    from the program's last full-screen clear (`CSI 2J`, or `CSI J` from the
+    top left), since an erase fills with the current background. `Screen`
+    records that clear's colour (`noteCleared()`).
+    - Entering with `?1049h` counts as a clear in the default background: the
+      clear going in uses whatever the last program left on the alternate
+      screen.
+    - The record is forgotten on leaving the alternate screen, and on reset.
+    - After a clear in the default background, the colour most cells have
+      within 500 ms is the program's (micro and other tcell, crossterm or
+      ratatui programs paint theirs cell by cell straight after the clear).
+      It's kept until the program's next clear: a Claude Code diff passing
+      later doesn't change it.
+    - With no clear seen, the background of more than half the cells is used.
+    - `QTermWidget::feedRedraw()` (`Emulation::forgetCleared()`) feeds a
+      snapshot or capture whose own clear doesn't count.
+
 The build also defines `HAVE_UTMPX` on macOS (in our `CMakeLists.txt`, not the
 sources): it has only the utmpx API, and `kpty.cpp` otherwise falls back to
 utmp functions that don't exist there.

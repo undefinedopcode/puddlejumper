@@ -25,6 +25,7 @@
 
 // Qt
 #include "TerminalGraphics.h"
+#include <QElapsedTimer>
 #include <QRect>
 #include <QSet>
 #include <QTextStream>
@@ -404,6 +405,24 @@ public:
     void setAlternate(bool alternate) { _alternate = alternate; }
     bool isAlternate() const { return _alternate; }
 
+    /** puddlejumper: the background the last full-screen clear filled the
+     * screen with (an erase takes the current background), which is the
+     * one a full-screen program wants: an editor sets its own, then clears.
+     * The margin follows it (TerminalDisplay::updateAppBackground). */
+    void noteCleared(const CharacterColor &background)
+    {
+        _cleared = true;
+        _clearedBackground = background;
+        ++_clears;
+        _sinceCleared.start();
+    }
+    void forgetCleared() { _cleared = false; }
+    bool hasCleared() const { return _cleared; }
+    CharacterColor clearedBackground() const { return _clearedBackground; }
+    /** Which clear (a count) and how long ago it was, in ms. */
+    quint64 clears() const { return _clears; }
+    qint64 msecsSinceCleared() const { return _sinceCleared.isValid() ? _sinceCleared.elapsed() : -1; }
+
     /** Return the number of lines. */
     int getLines() const
     { return lines; }
@@ -679,6 +698,12 @@ private:
     CharacterColor currentForeground;
     CharacterColor currentBackground;
     quint8 currentRendition;
+
+    // puddlejumper: the last full-screen clear's background (noteCleared)
+    bool _cleared = false;
+    CharacterColor _clearedBackground;
+    quint64 _clears = 0;
+    QElapsedTimer _sinceCleared;
 
     // margins ----------------
     int _topMargin;

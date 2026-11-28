@@ -77,6 +77,9 @@ public:
      * stops the emulator replying to queries the source has already answered.
      */
     void feedData(const QByteArray &data);
+    /* feedData() of a redraw of the screen as it was (a snapshot): its
+     * clear isn't the program's, for the margin colour. */
+    void feedRedraw(const QByteArray &data);
     void setFixedTerminalSize(int columns, int lines);
     void setAnswerTerminalQueries(bool answer);
     /* Whether to answer the program status query (OSC 7501 ; ?) even so:

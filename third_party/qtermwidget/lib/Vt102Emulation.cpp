@@ -1090,7 +1090,12 @@ void Vt102Emulation::processToken(int token, char32_t p, int q)
 
     //FIXME: every once new sequences like this pop up in xterm.
     //       Here's a guess of what they could mean.
-    case TY_CSI_PR('h', 1049) : saveCursor(); _screen[1]->clearEntireScreen(); setMode(MODE_AppScreen); break; //XTERM
+    // puddlejumper: the clear going in uses the alternate screen's colours
+    // as the last program left them, not ones this program chose: taken as
+    // the default background, until the program clears in its own.
+    case TY_CSI_PR('h', 1049) : saveCursor(); _screen[1]->clearEntireScreen();
+                                _screen[1]->noteCleared(CharacterColor(COLOR_SPACE_DEFAULT, DEFAULT_BACK_COLOR));
+                                setMode(MODE_AppScreen); break; //XTERM
     case TY_CSI_PR('l', 1049) : resetMode(MODE_AppScreen); restoreCursor(); break; //XTERM
 
     case TY_CSI_PR('h', 2004) :          setMode      (MODE_BracketedPaste); break; //XTERM

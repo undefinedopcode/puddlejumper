@@ -210,6 +210,10 @@ public:
     void setPaddingFollowsApp(bool on);
     /** That colour; invalid when the scheme's background is used. */
     QColor appBackground() const { return _appBackground; }
+    // puddlejumper: what a program painted just after its clear in the
+    // default background (updateAppBackground), and which clear that was.
+    QColor _paintedAfterClear;
+    quint64 _paintedForClear = 0;
 
     int margin() const;
     uint lineSpacing() const;

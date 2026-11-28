@@ -334,7 +334,7 @@ void TmuxSession::restorePane(int paneId, bool alternate, int cursorX, int curso
             data += "\033[?1049h\033[H\033[2J";
         data += joinCapture(lines);
         data += cursorTo(cursorX, cursorY);
-        pane->feed(data);
+        pane->feedRedraw(data);
     });
 }
 
@@ -359,7 +359,7 @@ void TmuxSession::resyncPane(int paneId)
                 TerminalWidget *pane = m_panes.value(paneId);
                 if (!ok || !pane)
                     return;
-                pane->feed("\033[0m\033[H\033[2J" + joinCapture(lines) + cursorTo(x, y));
+                pane->feedRedraw("\033[0m\033[H\033[2J" + joinCapture(lines) + cursorTo(x, y));
             });
         });
 }

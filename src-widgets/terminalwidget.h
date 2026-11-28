@@ -123,6 +123,10 @@ public:
 
     /* External terminals: output to display, and the screen size to keep. */
     void feed(const QByteArray &data);
+    /* A redraw of the screen as it is on the other side (a snapshot or a
+     * capture): it clears first, and that clear isn't the program's, so the
+     * margin colour isn't taken from it. */
+    void feedRedraw(const QByteArray &data);
     void setScreenSize(int columns, int lines);
     /* External terminals: a note in the pane's top corner while its size
      * comes from elsewhere (another client); empty takes it away. */

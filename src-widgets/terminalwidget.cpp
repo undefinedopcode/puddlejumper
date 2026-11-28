@@ -410,6 +410,13 @@ void TerminalWidget::feed(const QByteArray &data)
     m_terminal->feedData(data);
 }
 
+void TerminalWidget::feedRedraw(const QByteArray &data)
+{
+    if (!m_terminal || !isExternal())
+        return;
+    m_terminal->feedRedraw(data);
+}
+
 void TerminalWidget::setScreenSize(int columns, int lines)
 {
     if (!m_terminal || !isExternal())

@@ -589,6 +589,8 @@ void Screen::reset(bool clearScreen)
 
     if ( clearScreen )
         clear();
+    // puddlejumper: the terminal's own clear, not a program's.
+    forgetCleared();
 }
 
 void Screen::clear()
@@ -1119,6 +1121,9 @@ void Screen::moveImage(int dest, int sourceBegin, int sourceEnd)
 void Screen::clearToEndOfScreen()
 {
     clearImage(loc(cuX,cuY),loc(columns-1,lines-1),' ');
+    // puddlejumper: from the top left, it's the whole screen.
+    if (cuX == 0 && cuY == 0)
+        noteCleared(currentBackground);
 }
 
 void Screen::clearToBeginOfScreen()
@@ -1135,6 +1140,7 @@ void Screen::clearEntireScreen()
     }
 
     clearImage(loc(0,0),loc(columns-1,lines-1),' ');
+    noteCleared(currentBackground);   // puddlejumper
     // puddlejumper: and the images on it, as kitty clears them.
     _graphics.screenCleared(lines);
 }
@@ -1142,6 +1148,7 @@ void Screen::clearEntireScreen()
 void Screen::eraseEntireScreen()
 {
     clearImage(loc(0,0),loc(columns-1,lines-1),' ');
+    noteCleared(currentBackground);
     _graphics.screenCleared(lines);
 }
 

@@ -177,6 +177,11 @@ public:
   /** Clears the history scroll. */
   void clearHistory();
 
+  /** puddlejumper: what was just received redrew the screen as it was (a
+   * snapshot or capture, cleared in the default background first), so its
+   * clear isn't a program saying its background (Screen::noteCleared). */
+  void forgetCleared();
+
   /**
    * Copies the output history from @p startLine to @p endLine
    * into @p stream, using @p decoder to convert the terminal

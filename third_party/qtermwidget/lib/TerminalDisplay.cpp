@@ -3975,24 +3975,52 @@ void TerminalDisplay::setPaddingFollowsApp(bool on)
 
 void TerminalDisplay::updateAppBackground()
 {
-    // The background most of the cells have, when that's more than half
-    // of them: a program's own, which an editor's statusline or tab bar
-    // doesn't change. Only on the alternate screen, so a shell's coloured
-    // prompt or output never spills into the margin.
+    // A full-screen program's background. Only on the alternate screen, so
+    // a shell's coloured prompt or output never spills into the margin.
+    //
+    // The program says which when it clears the screen: an erase fills with
+    // the current background, so vim sets its own and clears. Others clear
+    // in the default background and paint theirs at once, cell by cell
+    // (micro, and tcell, crossterm or ratatui programs): the background most
+    // cells have within half a second of the clear is the program's, until
+    // it clears again. What passes over the screen later doesn't change it:
+    // a Claude Code diff's green lines can fill nearly all of it, and stay
+    // while it asks.
+    //
+    // With no clear seen (a pane opened on a program already running), the
+    // background most cells have, now. Most is more than half: an editor's
+    // statusline or tab bar doesn't change it.
     QColor colour;
-    if (_paddingFollowsApp && _image && _screenWindow && _screenWindow->screen()
-        && _screenWindow->screen()->isAlternate() && _usedLines > 0 && _usedColumns > 0)
+    const Screen *screen = _screenWindow ? _screenWindow->screen() : nullptr;
+    if (_paddingFollowsApp && _image && screen && screen->isAlternate()
+        && _usedLines > 0 && _usedColumns > 0)
     {
-        QHash<QRgb, int> count;
-        const int cells = _usedLines * _usedColumns;
-        for (int y = 0; y < _usedLines; ++y)
-            for (int x = 0; x < _usedColumns; ++x)
-                ++count[_image[loc(x, y)].backgroundColor.color(_colorTable).rgba()];
-        for (auto it = count.cbegin(); it != count.cend(); ++it) {
-            if (2 * it.value() > cells) {
-                colour = QColor::fromRgba(it.key());
-                break;
+        const QColor scheme = _colorTable[DEFAULT_BACK_COLOR].color;
+        const QColor cleared = screen->hasCleared() ? screen->clearedBackground().color(_colorTable) : QColor();
+        const auto most = [this]() {
+            QHash<QRgb, int> count;
+            const int cells = _usedLines * _usedColumns;
+            for (int y = 0; y < _usedLines; ++y)
+                for (int x = 0; x < _usedColumns; ++x)
+                    ++count[_image[loc(x, y)].backgroundColor.color(_colorTable).rgba()];
+            for (auto it = count.cbegin(); it != count.cend(); ++it)
+                if (2 * it.value() > cells)
+                    return QColor::fromRgba(it.key());
+            return QColor();
+        };
+        if (cleared.isValid() && cleared != scheme) {
+            colour = cleared;
+        } else if (cleared.isValid()) {
+            constexpr qint64 kPaintsAfterClear = 500;   // ms
+            if (_paintedForClear != screen->clears()) {
+                _paintedForClear = screen->clears();
+                _paintedAfterClear = QColor();
             }
+            if (screen->msecsSinceCleared() <= kPaintsAfterClear)
+                _paintedAfterClear = most();
+            colour = _paintedAfterClear;
+        } else {
+            colour = most();
         }
         if (colour == palette().window().color())
             colour = QColor();
