@@ -14,6 +14,8 @@
 #include <QUrl>
 
 class QLocalSocket;
+class QSslCertificate;
+class QSslError;
 class QWebSocket;
 
 /*
@@ -71,6 +73,10 @@ struct Untrusted {
     bool changed = false;
 };
 Untrusted untrusted(const QUrl &server);
+// Whether to go on despite these TLS errors: the certificate is the one
+// trusted by hand. Otherwise it is noted, for untrusted(), and the reason
+// given.
+bool accept(const QUrl &server, const QList<QSslError> &errors, const QSslCertificate &peer, QString *reason);
 
 } // namespace rextrust
 
@@ -125,6 +131,8 @@ private:
     void sendFrame(quint8 opcode, const QByteArray &payload);
     void finish(const QString &reason);
     void askWhyRefused(const QString &fallback);
+    void openWeb();
+    void signIn(const QString &refusal);
 
     QWebSocket *m_web = nullptr;
     QLocalSocket *m_local = nullptr;
@@ -145,4 +153,6 @@ private:
     bool m_opened = false;   // QWebSocket: the handshake succeeded
     bool m_asking = false;   // asking why it was refused
     QString m_tlsReason;     // QWebSocket: why the server's certificate was refused
+    QUrl m_server;
+    bool m_signInTried = false;  // signed in (with an SSH key) after a refusal, once
 };

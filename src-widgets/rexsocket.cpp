@@ -5,9 +5,11 @@
  */
 
 #include "rexsocket.h"
+#include "rexsshauth.h"
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
@@ -225,58 +227,9 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
 {
     m_path = path;
     m_subprotocol = subprotocol;
+    m_server = server;
     if (!rexaddress::isUnix(server)) {
-        // The account to use (https://ACCOUNT@host), offered as Rex's
-        // clients do: a rex.as.ACCOUNT subprotocol beside the protocol.
-        QStringList protocols{subprotocol};
-        if (const QString account = rexaddress::account(server); !account.isEmpty())
-            protocols << QLatin1String("rex.as.") + account;
-        // An empty origin: no Origin header (a Rex server refuses Origins
-        // it doesn't allow).
-        m_web = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
-        m_web->setMaxAllowedIncomingMessageSize(m_maxMessage);
-        connect(m_web, &QWebSocket::connected, this, &RexSocket::connected);
-        connect(m_web, &QWebSocket::textMessageReceived, this, &RexSocket::textMessageReceived);
-        connect(m_web, &QWebSocket::binaryMessageReceived, this, &RexSocket::binaryMessageReceived);
-        connect(m_web, &QWebSocket::bytesWritten, this, [this](qint64 n) {
-            m_queued = std::max<qint64>(0, m_queued - n);
-            emit bytesWritten();
-        });
-        auto gone = [this](bool error) {
-            if (m_done || m_asking)
-                return;
-            QString reason = m_web->closeReason();
-            if (reason.isEmpty() && m_web->error() != QAbstractSocket::UnknownSocketError)
-                reason = m_web->errorString();
-            // A connection lost without a close frame: QWebSocket still
-            // says 1000 then, so the error says so instead.
-            m_closeCode = error ? 1006 : int(m_web->closeCode());
-            if (!m_tlsReason.isEmpty())
-                reason = m_tlsReason;  // the certificate: no point asking again
-            else if (error && !m_opened && !m_asking) {
-                askWhyRefused(reason);
-                return;
-            }
-            finish(reason);
-        };
-        connect(m_web, &QWebSocket::connected, this, [this]() { m_opened = true; });
-        connect(m_web, &QWebSocket::sslErrors, this, [this, server](const QList<QSslError> &errors) {
-            if (rextrust::accept(server, errors, m_web->sslConfiguration().peerCertificate(), &m_tlsReason))
-                m_web->ignoreSslErrors();
-        });
-        connect(m_web, &QWebSocket::disconnected, this, [gone]() { gone(false); });
-        connect(m_web, &QWebSocket::errorOccurred, this, [gone]() { gone(true); });
-        QUrl url = server;
-        url.setScheme(server.scheme() == QLatin1String("https") ? QStringLiteral("wss") : QStringLiteral("ws"));
-        url.setPath(path);
-        url.setQuery(QString());
-        url.setFragment(QString());
-        url.setUserInfo(QString());  // an account, not credentials
-        m_request = QNetworkRequest(url);
-        m_protocols = protocols;
-        QWebSocketHandshakeOptions options;
-        options.setSubprotocols(protocols);
-        m_web->open(m_request, options);
+        openWeb();
         return;
     }
     m_local = new QLocalSocket(this);
@@ -292,6 +245,66 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
         if (m_local && !m_done)
             m_local->connectToServer(socket);
     });
+}
+
+void RexSocket::openWeb()
+{
+    const QUrl server = m_server;
+    const QString path = m_path, subprotocol = m_subprotocol;
+    // The account to use (https://ACCOUNT@host), offered as Rex's
+    // clients do: a rex.as.ACCOUNT subprotocol beside the protocol.
+    QStringList protocols{subprotocol};
+    if (const QString account = rexaddress::account(server); !account.isEmpty())
+        protocols << QLatin1String("rex.as.") + account;
+    // An empty origin: no Origin header (a Rex server refuses Origins
+    // it doesn't allow).
+    m_web = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+    m_web->setMaxAllowedIncomingMessageSize(m_maxMessage);
+    connect(m_web, &QWebSocket::connected, this, &RexSocket::connected);
+    connect(m_web, &QWebSocket::textMessageReceived, this, &RexSocket::textMessageReceived);
+    connect(m_web, &QWebSocket::binaryMessageReceived, this, &RexSocket::binaryMessageReceived);
+    connect(m_web, &QWebSocket::bytesWritten, this, [this](qint64 n) {
+        m_queued = std::max<qint64>(0, m_queued - n);
+        emit bytesWritten();
+    });
+    auto gone = [this](bool error) {
+        if (m_done || m_asking)
+            return;
+        QString reason = m_web->closeReason();
+        if (reason.isEmpty() && m_web->error() != QAbstractSocket::UnknownSocketError)
+            reason = m_web->errorString();
+        // A connection lost without a close frame: QWebSocket still
+        // says 1000 then, so the error says so instead.
+        m_closeCode = error ? 1006 : int(m_web->closeCode());
+        if (!m_tlsReason.isEmpty())
+            reason = m_tlsReason;  // the certificate: no point asking again
+        else if (error && !m_opened && !m_asking) {
+            askWhyRefused(reason);
+            return;
+        }
+        finish(reason);
+    };
+    connect(m_web, &QWebSocket::connected, this, [this]() { m_opened = true; });
+    connect(m_web, &QWebSocket::sslErrors, this, [this, server](const QList<QSslError> &errors) {
+        if (rextrust::accept(server, errors, m_web->sslConfiguration().peerCertificate(), &m_tlsReason))
+            m_web->ignoreSslErrors();
+    });
+    connect(m_web, &QWebSocket::disconnected, this, [gone]() { gone(false); });
+    connect(m_web, &QWebSocket::errorOccurred, this, [gone]() { gone(true); });
+    QUrl url = server;
+    url.setScheme(server.scheme() == QLatin1String("https") ? QStringLiteral("wss") : QStringLiteral("ws"));
+    url.setPath(path);
+    url.setQuery(QString());
+    url.setFragment(QString());
+    url.setUserInfo(QString());  // an account, not credentials
+    m_request = QNetworkRequest(url);
+    // Signed in (with an SSH key): the token goes with every connection.
+    if (const QString token = rexssh::token(server); !token.isEmpty())
+        m_request.setRawHeader("Authorization", "Bearer " + token.toUtf8());
+    m_protocols = protocols;
+    QWebSocketHandshakeOptions options;
+    options.setSubprotocols(protocols);
+    m_web->open(m_request, options);
 }
 
 // QWebSocket doesn't tell what a refused handshake's reply said. Asking
@@ -315,11 +328,38 @@ void RexSocket::askWhyRefused(const QString &fallback)
             reply->ignoreSslErrors();
     });
     connect(reply, &QNetworkReply::finished, this, [this, nam, reply, fallback]() {
-        const QString why = refusalMessage(reply->readAll());
+        const QJsonObject refusal = QJsonDocument::fromJson(reply->readAll()).object();
+        const QString why = refusal.value(QLatin1String("error")).toString();
         reply->deleteLater();
         nam->deleteLater();
+        // Refused, and told that signing in with an SSH key might help.
+        if (refusal.value(QLatin1String("methods")).toArray().contains(QLatin1String("ssh")) && !m_signInTried) {
+            signIn(why);
+            return;
+        }
         finish(why.isEmpty() ? fallback : why);
     });
+}
+
+void RexSocket::signIn(const QString &refusal)
+{
+    m_signInTried = true;
+    rexssh::forget(m_server);  // a token it no longer takes
+    auto *signIn = new RexSshSignIn(m_server, this);
+    connect(signIn, &RexSshSignIn::signedIn, this, [this]() {
+        if (m_done)
+            return;
+        m_web->disconnect(this);
+        m_web->deleteLater();
+        m_web = nullptr;
+        m_opened = m_asking = false;
+        m_tlsReason.clear();
+        openWeb();
+    });
+    connect(signIn, &RexSshSignIn::failed, this, [this, refusal](const QString &why) {
+        finish(refusal.isEmpty() ? tr("signing in: %1").arg(why) : tr("%1; signing in: %2").arg(refusal, why));
+    });
+    signIn->start();
 }
 
 void RexSocket::sendTextMessage(const QString &text)

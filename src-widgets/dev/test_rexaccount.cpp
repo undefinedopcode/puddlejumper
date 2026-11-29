@@ -7,6 +7,9 @@
  *
  *   ./build/test-rexaccount http://127.0.0.1:PORT
  *
+ * A server that asks for an SSH key (atlantis with authorized keys or
+ * ssh: principals) is signed in to with ssh-agent's keys; it says which.
+ *
  * Given an https address with a self-signed certificate, it also checks
  * trusting a certificate by hand (rextrust); it clears the trusted
  * certificates of its own settings (puddlejumper-test) first.
@@ -15,6 +18,7 @@
  */
 
 #include "rexsocket.h"
+#include "rexsshauth.h"
 
 #include <QCoreApplication>
 #include <QSettings>
@@ -80,6 +84,14 @@ int main(int argc, char **argv)
           "no account without one");
     check(rexaddress::account(QUrl(QStringLiteral("unix://x@/tmp/s"))).isEmpty(), "never on a Unix socket");
 
+    // SSH sign-in's format: a key's fingerprint, as ssh-keygen -l has it.
+    const QByteArray blob = QByteArray::fromBase64("AAAAC3NzaC1lZDI1NTE5AAAAIBUDf6rkZb1S+SUtjlz3MLt1QqSWHvkPu6ARObUlVNfE");
+    check(rexssh::fingerprint(blob) == QLatin1String("SHA256:0kQcR4R6OwH8Hfes2T60Uz7ZUatnYJNtzIcGyew8zbM"),
+          "an SSH key's fingerprint", rexssh::fingerprint(blob));
+    check(rexssh::keyType(blob) == "ssh-ed25519", "its type");
+    check(rexssh::signedData("ns", "m").startsWith(QByteArray("SSHSIG\0\0\0\2ns\0\0\0\0\0\0\0\6sha512\0\0\0\x40", 30)),
+          "what an SSHSIG signature covers");
+
     if (argc < 2) {
         std::printf("(no server given: skipping the connections)\n");
         return failures ? 1 : 0;
@@ -109,6 +121,8 @@ int main(int argc, char **argv)
 
     Outcome plain = attempt(server);
     check(plain.connected, "no account: connects", plain.reason);
+    if (const QString with = rexssh::signedInWith(server); !with.isEmpty())
+        std::printf("     (signed in with %s)\n", qPrintable(with));
 
     QUrl mine = server;
     mine.setUserName(me);

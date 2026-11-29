@@ -116,7 +116,9 @@ macOS and Windows.
   `https://root@build.example.ts.net`. An `https://` server with a
   certificate this computer doesn't trust (a self-signed one) shows its
   SHA-256 and offers to trust it for that host and port, as ssh does a host
-  key; compare it with what `atlantis server status` prints. Saved servers stay in the **Servers** menu,
+  key; compare it with what `atlantis server status` prints. An atlantis
+  server that asks for an SSH key is signed in to with ssh-agent's keys,
+  each in turn (atlantis `docs/identity.md`, SSH keys). Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.

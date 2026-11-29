@@ -179,7 +179,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/rexkeymap.cpp src-widgets/rexkeymap.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h)
@@ -530,7 +530,7 @@ if(TARGET Qt6::WebSockets)
     qt_add_executable(test-rexclient
         src-widgets/dev/test_rexclient.cpp
         src-widgets/rexclient.cpp src-widgets/rexclient.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -545,7 +545,7 @@ if(TARGET Qt6::WebSockets)
     qt_add_executable(probe-osc6522
         src-widgets/dev/probe_osc6522.cpp
         src-widgets/rexclient.cpp src-widgets/rexclient.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -562,7 +562,7 @@ if(TARGET Qt6::WebSockets)
     qt_add_executable(probe-kitty
         src-widgets/dev/probe_kitty.cpp
         src-widgets/rexclient.cpp src-widgets/rexclient.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -580,7 +580,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/dev/test_rexfilecopy.cpp
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -594,7 +594,7 @@ if(TARGET Qt6::WebSockets)
     # Run: ./build/test-rexaccount http://127.0.0.1:PORT
     qt_add_executable(test-rexaccount
         src-widgets/dev/test_rexaccount.cpp
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
     )
     target_link_libraries(test-rexaccount PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
     target_include_directories(test-rexaccount PRIVATE src-widgets)
@@ -609,7 +609,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/rexkeymap.cpp src-widgets/rexkeymap.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -649,7 +649,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/rexkeymap.cpp src-widgets/rexkeymap.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -688,7 +688,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/rexkeymap.cpp src-widgets/rexkeymap.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -725,7 +725,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/rexkeymap.cpp src-widgets/rexkeymap.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
@@ -763,7 +763,7 @@ if(TARGET Qt6::WebSockets)
         src-widgets/rexkeymap.cpp src-widgets/rexkeymap.h
         src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexfilecopy.cpp src-widgets/rexfilecopy.h
-        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
         src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
         src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
         src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
