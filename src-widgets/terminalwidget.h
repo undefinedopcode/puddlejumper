@@ -192,8 +192,11 @@ public:
     static QColor frameEdgeColour(const QColor &bg, const QColor &fg, bool active, bool floating);
     /* The colour scheme's background. */
     QColor themeBackground() const;
-    /* The colour of a card's title strip as it's drawn now. */
+    /* The colour of a card's title strip as it's drawn now, and the text
+     * (and buttons) on it: readable on a full-screen program's background
+     * too, which may be dark under a light scheme or the reverse. */
     QColor cardStripColour() const;
+    QColor cardTextColour() const;
     /* A card's title strip: its height, and where it is in the pane. */
     static int cardTitleHeight();
     bool isCardShown() const { return isCard(); }
@@ -302,6 +305,9 @@ public:
 
 signals:
     void titleChanged(const QString &title);
+    /* A card's strip and title colours changed (a full-screen program's
+     * background came or went). */
+    void cardColoursChanged();
     void sessionFinished();
     /* Coalesced so a burst of output does not spam the window. */
     void outputArrived();

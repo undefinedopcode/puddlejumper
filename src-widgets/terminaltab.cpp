@@ -549,6 +549,8 @@ void TerminalTab::replaceInTree(QWidget *from, QWidget *to)
 void TerminalTab::watchPane(TerminalWidget *pane)
 {
     pane->installEventFilter(this);
+    // The buttons in a card's strip take its colours.
+    connect(pane, &TerminalWidget::cardColoursChanged, this, &TerminalTab::updateCardControls, Qt::UniqueConnection);
     // A pane deleted from outside (its session ended) must not stay active.
     connect(pane, &QObject::destroyed, this, [this]() {
         if (!m_active)
@@ -1387,7 +1389,8 @@ void TerminalTab::updateCardControls()
             continue;
         }
         TerminalWidget *pane = cards.at(i);
-        controls->showFor(pane, isZoomedPane(pane), m_paneControls, backgroundColour(), foregroundColour());
+        // On the card's strip: its colours (a program's background).
+        controls->showFor(pane, isZoomedPane(pane), m_paneControls, backgroundColour(), pane->cardTextColour());
         pane->setCardTitleReserve(controls->width() + 3);
     }
 }

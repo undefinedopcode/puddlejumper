@@ -86,8 +86,10 @@ TerminalWidget::TerminalWidget(int id, const Settings &settings,
         d->installEventFilter(this);  // pointerPressed()
         // A card's panel follows a program's background as the margin does.
         connect(d, &Konsole::TerminalDisplay::appBackgroundChanged, this, [this]() {
-            if (isCard())
+            if (isCard()) {
                 update();
+                emit cardColoursChanged();
+            }
         });
     }
 
@@ -495,16 +497,26 @@ QColor TerminalWidget::cardStripColour() const
     // The terminal's own background (a full-screen program's, while the
     // margin follows it), so the card reads as one block; only the focused
     // card's strip is tinted.
-    QColor bg = palette().color(QPalette::Window), fg = palette().color(QPalette::WindowText);
-    if (auto *d = display()) {
-        fg = d->colorTable()[0].color;
+    QColor bg = palette().color(QPalette::Window);
+    if (auto *d = display())
         bg = d->appBackground().isValid() ? d->appBackground() : d->colorTable()[1].color;
-    }
+    const QColor fg = cardTextColour();
     if (m_frame != PaneFrame::Active)
         return bg;
     if (s_quietFocus)
         return cardstyle::mix(bg, fg, 0.13);
     return cardstyle::mix(bg, cardstyle::accent(), 0.16);
+}
+
+QColor TerminalWidget::cardTextColour() const
+{
+    QColor bg = palette().color(QPalette::Window), fg = palette().color(QPalette::WindowText), scheme = bg;
+    if (auto *d = display()) {
+        fg = d->colorTable()[0].color;
+        scheme = d->colorTable()[1].color;
+        bg = d->appBackground().isValid() ? d->appBackground() : scheme;
+    }
+    return cardstyle::readableOn(bg, fg, scheme);
 }
 
 void TerminalWidget::setPaneCards(bool on)
@@ -758,6 +770,7 @@ void TerminalWidget::paintEvent(QPaintEvent *)
             scheme = d->colorTable()[1].color;
             // A full-screen program's own background, as the margin's.
             bg = d->appBackground().isValid() ? d->appBackground() : scheme;
+            fg = cardTextColour();  // readable on it
         }
         const bool active = m_frame == PaneFrame::Active;
         const QColor edge = frameEdgeColour(bg, fg, active, false);

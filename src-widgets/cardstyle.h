@@ -17,6 +17,8 @@
 #include <QPixmap>
 #include <QRect>
 
+#include <cmath>
+
 /*
  * How a tab is drawn, shared by the thumbnail sidebar's cards and the tab
  * strip along the top, so the two layouts look like one design. Both draw in
@@ -40,6 +42,30 @@ inline QColor mix(const QColor &a, const QColor &b, qreal t)
  * accent colour. On macOS Highlight is the muted text-selection colour, not
  * the accent; elsewhere the two agree.
  */
+/* WCAG contrast ratio of two colours, 1 (none) to 21. */
+inline qreal contrast(const QColor &a, const QColor &b)
+{
+    auto lum = [](const QColor &c) {
+        auto ch = [](qreal v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * ch(c.redF()) + 0.7152 * ch(c.greenF()) + 0.0722 * ch(c.blueF());
+    };
+    const qreal la = lum(a), lb = lum(b);
+    return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+}
+
+/* Text for a background a program chose (a full-screen program's own,
+ * dark under a light scheme, say): the scheme's foreground if it reads
+ * there, else its background (the other end of the same scheme), else
+ * black or white. */
+inline QColor readableOn(const QColor &background, const QColor &foreground, const QColor &schemeBackground)
+{
+    if (contrast(background, foreground) >= 4.5)
+        return foreground;
+    if (contrast(background, schemeBackground) >= 4.5)
+        return schemeBackground;
+    return contrast(background, Qt::black) >= contrast(background, Qt::white) ? QColor(Qt::black) : QColor(Qt::white);
+}
+
 inline QColor accent()
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
