@@ -1,0 +1,4 @@
+# What packaging/deb/build.sh needs on Ubuntu 26.04 (apt-get install $(grep -v '^#' build-deps))
+build-essential cmake ninja-build git pkgconf dpkg-dev apt-utils gnupg
+qt6-base-dev qt6-svg-dev qt6-websockets-dev qt6-webengine-dev
+libyaml-cpp-dev zlib1g-dev freerdp3-dev libwinpr3-dev
