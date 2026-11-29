@@ -439,7 +439,8 @@ QSize TerminalWidget::chromeSize() const
     // The scrollbar takes width only where the style doesn't overlay it.
     int scrollbar = 0;
     if (d) {
-        if (auto *bar = d->findChild<QScrollBar *>(); bar && bar->isVisibleTo(d)
+        // Reserved even while it's hidden for want of history.
+        if (auto *bar = d->findChild<QScrollBar *>(); bar && d->hasScrollBar()
             && !bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar))
             scrollbar = bar->width();
     }

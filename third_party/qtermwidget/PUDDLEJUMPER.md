@@ -161,6 +161,14 @@ with a `puddlejumper:` comment.
     - `QTermWidget::feedRedraw()` (`Emulation::forgetCleared()`) feeds a
       snapshot or capture whose own clear doesn't count.
 
+16. **The scroll bar shows only when there's history to scroll to.** Not
+    before the first line leaves the screen, and not on the alternate screen,
+    which has no history (`updateScrollBarVisibility()`, called from
+    `setScroll()` and `setScrollBarPosition()`). Its width stays reserved while
+    it's hidden (`calcGeometry()`, `setSize()`, `scrollImage()`), so showing it
+    never changes the number of columns. `hasScrollBar()` says whether it's
+    placed at all.
+
 The build also defines `HAVE_UTMPX` on macOS (in our `CMakeLists.txt`, not the
 sources): it has only the utmpx API, and `kpty.cpp` otherwise falls back to
 utmp functions that don't exist there.

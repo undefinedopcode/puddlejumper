@@ -125,6 +125,9 @@ public:
      * is shown on the left or right side of the display.
      */
     void setScrollBarPosition(QTermWidget::ScrollBarPosition position);
+    /** PuddleJumper: whether the scroll bar is placed (it shows only when
+     * there's history to scroll to). */
+    bool hasScrollBar() const { return _scrollbarLocation != QTermWidget::NoScrollBar; }
 
     /**
      * Sets the current position and range of the display's scroll bar.
@@ -654,6 +657,7 @@ protected:
     QChar charClass(const Character &ch) const;
 
     void clearImage();
+    void updateScrollBarVisibility(); // PuddleJumper
 
     void mouseTripleClickEvent(QMouseEvent* ev);
 

@@ -1182,7 +1182,9 @@ void TerminalDisplay::scrollImage(int lines , const QRect& screenWindowRegion)
     // Set the QT_FLUSH_PAINT environment variable to '1' before starting the
     // application to monitor repainting.
     //
-    int scrollBarWidth = _scrollBar->isHidden() ? 0 :
+    // PuddleJumper: the bar's width is reserved while it's hidden for want of
+    // history (see updateScrollBarVisibility()).
+    int scrollBarWidth = _scrollbarLocation == QTermWidget::NoScrollBar ? 0 :
                          _scrollBar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, _scrollBar) ?
                          0 : _scrollBar->width();
     const int SCROLLBAR_CONTENT_GAP = scrollBarWidth == 0 ? 0 : 1;
@@ -2507,6 +2509,17 @@ void TerminalDisplay::setScroll(int cursor, int slines)
   _scrollBar->setPageStep(_lines);
   _scrollBar->setValue(cursor);
   connect(_scrollBar, SIGNAL(valueChanged(int)), this, SLOT(scrollBarPositionChanged(int)));
+  updateScrollBarVisibility();
+}
+
+// PuddleJumper: the bar shows only when there's something to scroll to, so not
+// before the first line leaves the screen, nor on the alternate screen (which
+// has no history). Its width stays reserved (calcGeometry(), setSize()), so
+// showing it never changes the number of columns.
+void TerminalDisplay::updateScrollBarVisibility()
+{
+  _scrollBar->setVisible(_scrollbarLocation != QTermWidget::NoScrollBar
+                         && _scrollBar->maximum() > 0);
 }
 
 void TerminalDisplay::scrollToEnd()
@@ -2524,13 +2537,9 @@ void TerminalDisplay::setScrollBarPosition(QTermWidget::ScrollBarPosition positi
   if (_scrollbarLocation == position)
       return;
 
-  if ( position == QTermWidget::NoScrollBar )
-     _scrollBar->hide();
-  else
-     _scrollBar->show();
-
   _topMargin = _leftMargin = 1;
   _scrollbarLocation = position;
+  updateScrollBarVisibility();
 
   propagateSize();
   update();
@@ -3787,7 +3796,7 @@ void TerminalDisplay::makeImage()
 // calculate the needed size, this must be synced with calcGeometry()
 void TerminalDisplay::setSize(int columns, int lines)
 {
-  int scrollBarWidth = (_scrollBar->isHidden()
+  int scrollBarWidth = (_scrollbarLocation == QTermWidget::NoScrollBar
                         || _scrollBar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, _scrollBar))
                        ? 0 : _scrollBar->sizeHint().width();
   int horizontalMargin = 2 * _leftBaseMargin;
