@@ -2392,6 +2392,26 @@ void MainWindow::chooseRexSession(const QUrl &server)
             return;
         self->statusBar()->clearMessage();
         if (!error.isEmpty()) {
+            // A certificate the system doesn't trust (a self-signed one, say):
+            // offer to trust it for this server, as ssh does a host key.
+            if (const rextrust::Untrusted u = rextrust::untrusted(server); !u.sha256.isEmpty()) {
+                const QString where = rextrust::key(server);
+                const QString text = u.changed
+                    ? tr("The certificate of %1 has changed since you trusted it. This happens when it is renewed "
+                         "with a new key, but it could also be someone in the way.\n\nNew certificate: %2\n"
+                         "SHA-256 %3\n\nTrust the new certificate only if you expected the change.")
+                          .arg(where, u.problem, u.sha256)
+                    : tr("%1's certificate isn't trusted by this computer: %2.\n\nSHA-256 %3\n\n"
+                         "atlantis prints its certificate's SHA-256 when it starts and in “atlantis server status”. "
+                         "Trust this certificate for %1 if it matches.")
+                          .arg(where, u.problem, u.sha256);
+                if (uiprompt::confirm(self, tr("Untrusted certificate"), text,
+                                      u.changed ? tr("Trust the New Certificate") : tr("Trust"), u.changed)) {
+                    rextrust::trust(server, u.sha256);
+                    self->chooseRexSession(server);
+                }
+                return;
+            }
             uiprompt::message(self, tr("Rex"),
                                  tr("Could not connect to %1.").arg(rexaddress::displayName(server))
                                      + QStringLiteral("\n\n") + error);

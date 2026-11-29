@@ -47,6 +47,34 @@ QString displayName(const QUrl &server);
 } // namespace rexaddress
 
 /*
+ * Certificates trusted by hand, as ssh's known_hosts has host keys: a server
+ * whose https certificate isn't trusted by the system (a self-signed one,
+ * say) is accepted when its SHA-256 matches the one trusted for its host
+ * and port. Kept in QSettings, rex/trustedCertificates.
+ */
+namespace rextrust {
+
+// host:port of an https address ("" for others).
+QString key(const QUrl &server);
+// The fingerprint trusted for it ("" when none).
+QString pinned(const QUrl &server);
+void trust(const QUrl &server, const QString &sha256);
+// A certificate's SHA-256, as colon-separated hex pairs.
+QString fingerprint(const QByteArray &der);
+
+// The last certificate a connection to this server refused, if any: its
+// fingerprint, why the system doesn't trust it, and whether it replaces one
+// trusted by hand.
+struct Untrusted {
+    QString sha256;
+    QString problem;
+    bool changed = false;
+};
+Untrusted untrusted(const QUrl &server);
+
+} // namespace rextrust
+
+/*
  * A WebSocket to a Rex server, over TCP (QWebSocket) or a Unix socket.
  * QWebSocket can't use a Unix socket, so for one this is a small RFC 6455
  * client of its own over QLocalSocket: the HTTP upgrade (with the
@@ -116,4 +144,5 @@ private:
     QStringList m_protocols;
     bool m_opened = false;   // QWebSocket: the handshake succeeded
     bool m_asking = false;   // asking why it was refused
+    QString m_tlsReason;     // QWebSocket: why the server's certificate was refused
 };

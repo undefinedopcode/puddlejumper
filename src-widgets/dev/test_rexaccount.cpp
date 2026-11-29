@@ -7,12 +7,17 @@
  *
  *   ./build/test-rexaccount http://127.0.0.1:PORT
  *
+ * Given an https address with a self-signed certificate, it also checks
+ * trusting a certificate by hand (rextrust); it clears the trusted
+ * certificates of its own settings (puddlejumper-test) first.
+ *
  * Dev tool only; never installed.
  */
 
 #include "rexsocket.h"
 
 #include <QCoreApplication>
+#include <QSettings>
 #include <QEventLoop>
 #include <QTimer>
 
@@ -58,6 +63,8 @@ static Outcome attempt(const QUrl &server)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("puddlejumper-test"));
+    QCoreApplication::setApplicationName(QStringLiteral("test-rexaccount"));
     const QString me = qEnvironmentVariable("USER");
 
     // Addresses.
@@ -79,6 +86,27 @@ int main(int argc, char **argv)
     }
     QUrl server = rexaddress::parse(QString::fromLocal8Bit(argv[1]));
 
+    // https with a certificate this computer doesn't trust (self-signed):
+    // refused, with its fingerprint; trusted by hand, accepted; a different
+    // one trusted, refused as changed.
+    if (server.scheme() == QLatin1String("https")) {
+        QSettings().remove(QStringLiteral("rex/trustedCertificates"));
+        Outcome first = attempt(server);
+        const rextrust::Untrusted u = rextrust::untrusted(server);
+        check(!first.connected && !u.sha256.isEmpty() && !u.changed && first.reason.contains(u.sha256),
+              "an untrusted certificate: refused, with its SHA-256", first.reason);
+        rextrust::trust(server, QStringLiteral("00:11:22"));
+        Outcome changed = attempt(server);
+        check(!changed.connected && rextrust::untrusted(server).changed
+                  && changed.reason.contains(QLatin1String("has changed")),
+              "another certificate trusted: refused as changed", changed.reason);
+        rextrust::trust(server, u.sha256);
+        Outcome trusted = attempt(server);
+        check(trusted.connected, "the certificate trusted by hand: connects", trusted.reason);
+        check(rextrust::pinned(server) == u.sha256 && rextrust::untrusted(server).sha256.isEmpty(),
+              "kept, and no longer noted as refused");
+    }
+
     Outcome plain = attempt(server);
     check(plain.connected, "no account: connects", plain.reason);
 
@@ -90,7 +118,9 @@ int main(int argc, char **argv)
     QUrl root = server;
     root.setUserName(QStringLiteral("root"));
     Outcome refused = attempt(root);
-    check(!refused.connected && refused.reason.contains(QLatin1String("may not act as root")),
+    // With an accounts file, "may not act as root"; without, "not served here".
+    check(!refused.connected && refused.reason.contains(QLatin1String("root"))
+              && (refused.reason.contains(QLatin1String("may not act as")) || refused.reason.contains(QLatin1String("not served here"))),
           "root: refused, with the server's reason", refused.reason);
 
     QUrl other = server;

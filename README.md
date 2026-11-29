@@ -113,7 +113,10 @@ macOS and Windows.
   address (`http://host:51433`, or `unix:` for this computer's) and pick a
   session or start a new one. To use a particular account on a server that
   serves several (Rex's login server), put it before the host:
-  `https://root@build.example.ts.net`. Saved servers stay in the **Servers** menu,
+  `https://root@build.example.ts.net`. An `https://` server with a
+  certificate this computer doesn't trust (a self-signed one) shows its
+  SHA-256 and offers to trust it for that host and port, as ssh does a host
+  key; compare it with what `atlantis server status` prints. Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.

@@ -14,7 +14,11 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QHash>
 #include <QRandomGenerator>
+#include <QSettings>
+#include <QSslCertificate>
+#include <QSslError>
 #include <QTimer>
 #include <QWebSocket>
 #include <QWebSocketHandshakeOptions>
@@ -88,6 +92,88 @@ QString displayName(const QUrl &server)
 }
 
 } // namespace rexaddress
+
+// ---- Certificates trusted by hand. ------------------------------------------
+
+namespace rextrust {
+
+namespace {
+const QString kSetting = QStringLiteral("rex/trustedCertificates");
+QHash<QString, Untrusted> &refused()
+{
+    static QHash<QString, Untrusted> seen;
+    return seen;
+}
+} // namespace
+
+QString key(const QUrl &server)
+{
+    if (server.scheme() != QLatin1String("https") && server.scheme() != QLatin1String("wss"))
+        return {};
+    return server.host().toLower() + QLatin1Char(':') + QString::number(server.port(443));
+}
+
+QString pinned(const QUrl &server)
+{
+    const QString k = key(server);
+    return k.isEmpty() ? QString() : QSettings().value(kSetting).toMap().value(k).toString();
+}
+
+void trust(const QUrl &server, const QString &sha256)
+{
+    const QString k = key(server);
+    if (k.isEmpty())
+        return;
+    QSettings settings;
+    QVariantMap map = settings.value(kSetting).toMap();
+    map.insert(k, sha256);
+    settings.setValue(kSetting, map);
+    refused().remove(k);
+}
+
+QString fingerprint(const QByteArray &der)
+{
+    const QByteArray hex = QCryptographicHash::hash(der, QCryptographicHash::Sha256).toHex().toUpper();
+    QString out;
+    for (qsizetype i = 0; i < hex.size(); i += 2) {
+        if (i)
+            out += QLatin1Char(':');
+        out += QString::fromLatin1(hex.mid(i, 2));
+    }
+    return out;
+}
+
+Untrusted untrusted(const QUrl &server)
+{
+    return refused().value(key(server));
+}
+
+// Whether to go on despite these errors: the certificate is the one trusted
+// by hand. Otherwise it is noted, for untrusted(), and the reason given.
+bool accept(const QUrl &server, const QList<QSslError> &errors, const QSslCertificate &peer, QString *reason)
+{
+    QSslCertificate cert = peer;
+    if (cert.isNull() && !errors.isEmpty())
+        cert = errors.first().certificate();
+    const QString sha = cert.isNull() ? QString() : fingerprint(cert.toDer());
+    const QString pin = pinned(server);
+    if (!sha.isEmpty() && sha == pin)
+        return true;
+    QStringList problems;
+    for (const QSslError &e : errors)
+        if (!problems.contains(e.errorString()))
+            problems << e.errorString();
+    Untrusted u{sha, problems.join(QLatin1String("; ")), !pin.isEmpty()};
+    if (const QString k = key(server); !k.isEmpty() && !sha.isEmpty())
+        refused().insert(k, u);
+    if (reason) {
+        *reason = u.changed ? QObject::tr("the server's certificate has changed since you trusted it (now SHA-256 %1)").arg(sha)
+                            : QObject::tr("%1 (certificate SHA-256 %2)").arg(u.problem, sha);
+    }
+    return false;
+}
+
+} // namespace rextrust
 
 // ---- The socket. ------------------------------------------------------------
 
@@ -165,13 +251,19 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
             // A connection lost without a close frame: QWebSocket still
             // says 1000 then, so the error says so instead.
             m_closeCode = error ? 1006 : int(m_web->closeCode());
-            if (error && !m_opened && !m_asking) {
+            if (!m_tlsReason.isEmpty())
+                reason = m_tlsReason;  // the certificate: no point asking again
+            else if (error && !m_opened && !m_asking) {
                 askWhyRefused(reason);
                 return;
             }
             finish(reason);
         };
         connect(m_web, &QWebSocket::connected, this, [this]() { m_opened = true; });
+        connect(m_web, &QWebSocket::sslErrors, this, [this, server](const QList<QSslError> &errors) {
+            if (rextrust::accept(server, errors, m_web->sslConfiguration().peerCertificate(), &m_tlsReason))
+                m_web->ignoreSslErrors();
+        });
         connect(m_web, &QWebSocket::disconnected, this, [gone]() { gone(false); });
         connect(m_web, &QWebSocket::errorOccurred, this, [gone]() { gone(true); });
         QUrl url = server;
@@ -217,6 +309,11 @@ void RexSocket::askWhyRefused(const QString &fallback)
     request.setRawHeader("Sec-WebSocket-Protocol", m_protocols.join(QLatin1String(", ")).toUtf8());
     request.setTransferTimeout(5000);
     QNetworkReply *reply = nam->get(request);
+    const QUrl server = url;
+    connect(reply, &QNetworkReply::sslErrors, this, [reply, server](const QList<QSslError> &errors) {
+        if (rextrust::accept(server, errors, reply->sslConfiguration().peerCertificate(), nullptr))
+            reply->ignoreSslErrors();
+    });
     connect(reply, &QNetworkReply::finished, this, [this, nam, reply, fallback]() {
         const QString why = refusalMessage(reply->readAll());
         reply->deleteLater();
