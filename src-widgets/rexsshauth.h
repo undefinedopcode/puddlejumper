@@ -11,6 +11,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 
 #include <functional>
@@ -29,7 +30,8 @@ class QNetworkAccessManager;
 namespace rexssh {
 
 // The sign-in token for a server ("" when not signed in), and the key it
-// was made with ("SHA256:…  comment").
+// was made with ("SHA256:…  comment", or the certificate's key ID,
+// principals and end).
 QString token(const QUrl &server);
 QString signedInWith(const QUrl &server);
 void forget(const QUrl &server);
@@ -79,8 +81,8 @@ private:
 };
 
 /*
- * One sign-in: each of the agent's keys in turn (up to 8, as ssh), until one
- * is let in.
+ * One sign-in: each of the agent's keys in turn, certificates first (up to
+ * 8, as ssh), until one is let in.
  */
 class RexSshSignIn : public QObject
 {
@@ -106,5 +108,5 @@ private:
     QNetworkAccessManager *m_nam = nullptr;
     QList<SshAgent::Identity> m_keys;
     int m_next = 0;
-    QString m_lastRefusal;
+    QStringList m_refusals;  // why each key tried was refused
 };

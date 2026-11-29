@@ -9,6 +9,7 @@
 
 #include <QCryptographicHash>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
@@ -206,7 +207,8 @@ void SshAgent::list(std::function<void(const QList<Identity> &, const QString &)
 void SshAgent::sign(const QByteArray &keyBlob, const QByteArray &data,
                     std::function<void(const QByteArray &, const QString &)> done)
 {
-    const quint32 flags = rexssh::keyType(keyBlob) == "ssh-rsa" ? kRsaSha512 : 0;
+    const QByteArray type = rexssh::keyType(keyBlob);
+    const quint32 flags = type == "ssh-rsa" || type == "ssh-rsa-cert-v01@openssh.com" ? kRsaSha512 : 0;
     const QByteArray body = QByteArray(1, kSignRequest) + sshString(keyBlob) + sshString(data) + u32(flags);
     request(body, [done, keyBlob](const QByteArray &reply, const QString &error) {
         if (!error.isEmpty())
@@ -247,7 +249,11 @@ void RexSshSignIn::start()
             return fail(error);
         if (keys.isEmpty())
             return fail(tr("ssh-agent has no keys (add one with ssh-add)"));
-        m_keys = keys.mid(0, kMaxKeys);
+        // Certificates first: a key's certificate says more than the key.
+        QList<SshAgent::Identity> certs, plain;
+        for (const SshAgent::Identity &k : keys)
+            (rexssh::keyType(k.blob).endsWith("-cert-v01@openssh.com") ? certs : plain).append(k);
+        m_keys = (certs + plain).mid(0, kMaxKeys);
         tryKey();
     });
 }
@@ -266,7 +272,7 @@ static QString refusalOf(const QByteArray &reply)
 void RexSshSignIn::tryKey()
 {
     if (m_next >= m_keys.size())
-        return fail(tr("none of ssh-agent's keys may sign in (%1)").arg(m_lastRefusal));
+        return fail(tr("none of ssh-agent's keys may sign in: %1").arg(m_refusals.join(QLatin1String("; "))));
     const SshAgent::Identity key = m_keys.at(m_next++);
     post(QStringLiteral("/api/auth/ssh/challenge"), {}, [this, key](int status, const QByteArray &reply, const QString &error) {
         const QJsonObject ch = QJsonDocument::fromJson(reply).object();
@@ -282,7 +288,7 @@ void RexSshSignIn::tryKey()
             = rexssh::signedData(kNamespace, rexssh::message(challenge, ch.value(QLatin1String("host_id")).toString()));
         m_agent->sign(key.blob, data, [this, key, challenge](const QByteArray &sig, const QString &error) {
             if (!error.isEmpty()) {
-                m_lastRefusal = error;
+                m_refusals << error;
                 return tryKey();  // a key it won't sign with (a card removed, say): the next
             }
             const QJsonObject login{
@@ -298,6 +304,17 @@ void RexSshSignIn::tryKey()
                          QString with = rexssh::fingerprint(key.blob);
                          if (!key.comment.isEmpty())
                              with += QLatin1String("  ") + key.comment;
+                         // A certificate: who it says you are, and until when.
+                         const QJsonObject cert = o.value(QLatin1String("certificate")).toObject();
+                         if (!cert.isEmpty()) {
+                             QStringList principals;
+                             for (const QJsonValue &p : cert.value(QLatin1String("principals")).toArray())
+                                 principals << p.toString();
+                             with = tr("certificate \"%1\" (%2)")
+                                        .arg(cert.value(QLatin1String("key_id")).toString(), principals.join(QLatin1String(", ")));
+                             if (const QString until = cert.value(QLatin1String("valid_before")).toString(); !until.isEmpty())
+                                 with += tr(", valid until %1").arg(until);
+                         }
                          signIns().insert(signInKey(m_server), {token, with});
                          emit signedIn(token);
                          deleteLater();
@@ -305,7 +322,7 @@ void RexSshSignIn::tryKey()
                      }
                      const QString why = refusalOf(reply);
                      if (o.value(QLatin1String("code")).toString() == QLatin1String("key_not_authorized")) {
-                         m_lastRefusal = why;
+                         m_refusals << why;
                          return tryKey();
                      }
                      fail(why.isEmpty() ? error : why);
