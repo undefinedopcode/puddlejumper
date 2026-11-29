@@ -6,8 +6,9 @@
 #   packaging/windows/build-app.sh            # set up what's missing, build, package
 #   packaging/windows/build-app.sh --no-zip   # stop at dist/PuddleJumper
 #
-# What it needs it installs with pacman: the compiler, CMake, Ninja, Qt 6,
-# yaml-cpp and zlib (each skipped once there).
+# What it needs it installs with pacman: the compiler, CMake, Ninja, Qt 6
+# (with WebSockets, for Rex tabs), QtKeychain (sign-ins kept in the Windows
+# Credential Manager), yaml-cpp and zlib (each skipped once there).
 #
 # The result is dist/PuddleJumper, a folder with PuddleJumper.exe and every DLL it
 # needs, and dist/PuddleJumper-<version>-x64.zip of it. It needs Windows 10
@@ -46,12 +47,14 @@ step "Packages"
 prefix=mingw-w64-ucrt-x86_64
 pacman -S --needed --noconfirm \
     $prefix-gcc $prefix-cmake $prefix-ninja \
-    $prefix-qt6-base $prefix-qt6-svg $prefix-qt6-tools \
-    $prefix-yaml-cpp $prefix-zlib zip
+    $prefix-qt6-base $prefix-qt6-svg $prefix-qt6-tools $prefix-qt6-websockets \
+    $prefix-qtkeychain $prefix-yaml-cpp $prefix-zlib zip
 
 step "Build"
 cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPUDDLEJUMPER_BUILD_QML=OFF
 cmake --build "$BUILD" --target puddlejumper
+# What it was built with (a missing package turns a feature off quietly).
+grep -E "^(Qt6WebSockets_DIR|Qt6Keychain_DIR)" "$BUILD/CMakeCache.txt" | sed 's/^/  /' || true
 
 version="$(sed -n 's/^ *VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 app="$DIST/PuddleJumper"

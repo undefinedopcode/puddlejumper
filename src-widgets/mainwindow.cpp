@@ -774,6 +774,7 @@ void MainWindow::buildMenus()
     connect(m_serversMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildServersMenu);
     connect(&m_servers, &ServerStore::changed, this, &MainWindow::rebuildServersMenu);
     rebuildServersMenu();
+#ifdef PUDDLEJUMPER_REX
     // Saved Rex servers' sign-in commands (an auth proxy in front), for
     // every connection to them.
     auto signInCommands = [this]() {
@@ -796,6 +797,7 @@ void MainWindow::buildMenus()
     };
     connect(&m_servers, &ServerStore::changed, this, signInCommands);
     signInCommands();
+#endif
 
     // On macOS, About moves to the application menu (its role).
     auto *help = menuBar()->addMenu(tr("&Help"));

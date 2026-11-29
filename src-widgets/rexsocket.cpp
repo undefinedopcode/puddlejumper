@@ -26,12 +26,52 @@
 #include <QWebSocketHandshakeOptions>
 #include <QtEndian>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <sddl.h>
+#include <system_error>
+#endif
+
 // ---- Addresses. -------------------------------------------------------------
 
 namespace rexaddress {
 
+#ifdef Q_OS_WIN
+namespace {
+// The account's SID, S-1-5-21-..., as Rex names its pipe by.
+QString userSid()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return {};
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    QByteArray buffer(int(size), 0);
+    QString sid;
+    if (size && GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
+        LPWSTR text = nullptr;
+        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &text)) {
+            sid = QString::fromWCharArray(text);
+            LocalFree(text);
+        }
+    }
+    CloseHandle(token);
+    return sid;
+}
+
+const QString kPipePrefix = QStringLiteral("\\\\.\\pipe\\");
+} // namespace
+#endif
+
 QString defaultSocket()
 {
+#ifdef Q_OS_WIN
+    const QString sid = userSid();
+    return sid.isEmpty() ? QString() : kPipePrefix + QStringLiteral("rex-") + sid;
+#endif
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (runtime.isEmpty())
         return {};
@@ -43,6 +83,24 @@ QUrl parse(const QString &typed)
     QString t = typed.trimmed();
     if (t.isEmpty())
         return {};
+#ifdef Q_OS_WIN
+    if (t == QLatin1String("unix:") || t == QLatin1String("unix://") || t == QLatin1String("npipe:")
+        || t == QLatin1String("npipe://"))
+        t = defaultSocket();
+    // A pipe, as Windows writes it or as Rex does.
+    for (const QString &prefix : {kPipePrefix, QStringLiteral("//./pipe/"), QStringLiteral("npipe:////./pipe/"),
+                                  QStringLiteral("npipe://./pipe/")}) {
+        if (t.startsWith(prefix, Qt::CaseInsensitive)) {
+            const QString name = t.mid(prefix.size());
+            if (name.isEmpty() || name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\')))
+                return {};
+            QUrl url;
+            url.setScheme(QStringLiteral("npipe"));
+            url.setPath(QLatin1Char('/') + name);
+            return url;
+        }
+    }
+#endif
     if (t.startsWith(QLatin1Char('/')))
         t.prepend(QLatin1String("unix://"));
     if (t == QLatin1String("unix:") || t == QLatin1String("unix://")) {
@@ -59,11 +117,13 @@ QUrl parse(const QString &typed)
 
 bool isUnix(const QUrl &server)
 {
-    return server.scheme() == QLatin1String("unix");
+    return server.scheme() == QLatin1String("unix") || server.scheme() == QLatin1String("npipe");
 }
 
 QString socketPath(const QUrl &server)
 {
+    if (server.scheme() == QLatin1String("npipe"))
+        return QStringLiteral("\\\\.\\pipe\\") + server.path().mid(1);
     return isUnix(server) ? server.path() : QString();
 }
 
@@ -71,6 +131,8 @@ bool isValid(const QUrl &server)
 {
     if (!server.isValid())
         return false;
+    if (server.scheme() == QLatin1String("npipe"))
+        return server.path().size() > 1 && server.path().indexOf(QLatin1Char('/'), 1) < 0;
     if (isUnix(server))
         return server.path().startsWith(QLatin1Char('/'));
     const QString scheme = server.scheme();
@@ -241,10 +303,42 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
     // From the event loop: a Unix socket can connect inside the call, before
     // the caller has connected to connected().
     const QString socket = rexaddress::socketPath(server);
+#ifdef Q_OS_WIN
+    // A named pipe. QLocalSocket opens one anonymously (so the server can't
+    // act as us), but Rex tells who is calling by the pipe's client, and
+    // refuses one it can't: opened here at the identification level, which
+    // lets the server see who we are and nothing more.
+    QTimer::singleShot(0, this, [this, socket]() {
+        if (!m_local || m_done)
+            return;
+        const std::wstring name = socket.toStdWString();
+        HANDLE pipe = INVALID_HANDLE_VALUE;
+        for (int tries = 0; tries < 50; ++tries) {
+            pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+            if (pipe != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY)
+                break;
+            WaitNamedPipeW(name.c_str(), 100);  // every instance taken: wait for one
+        }
+        if (pipe == INVALID_HANDLE_VALUE) {
+            const DWORD error = GetLastError();
+            finish(error == ERROR_FILE_NOT_FOUND ? tr("no server is listening there")
+                                               : QString::fromStdString(std::system_category().message(int(error))).trimmed());
+            return;
+        }
+        if (!m_local->setSocketDescriptor(qintptr(pipe))) {
+            CloseHandle(pipe);
+            finish(m_local->errorString());
+            return;
+        }
+        onLocalConnected();
+    });
+#else
     QTimer::singleShot(0, this, [this, socket]() {
         if (m_local && !m_done)
             m_local->connectToServer(socket);
     });
+#endif
 }
 
 void RexSocket::openWeb()

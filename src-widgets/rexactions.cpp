@@ -36,6 +36,7 @@
 #include "terminalwidget.h"
 #include "vnctab.h"
 #include "vncview.h"
+#include "remoteclient.h"
 #ifdef PUDDLEJUMPER_RDP
 #include "rdpclient.h"
 #endif

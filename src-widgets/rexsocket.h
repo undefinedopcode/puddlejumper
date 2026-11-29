@@ -24,6 +24,11 @@ class QWebSocket;
  * server listens only on its socket, $XDG_RUNTIME_DIR/rex/server.sock;
  * "unix:" alone means that one, and a bare absolute path a socket.
  *
+ * On Windows it listens on a named pipe, \\.\pipe\rex-<the account's SID>,
+ * which Rex writes npipe:////./pipe/NAME. Kept as npipe:///NAME (QUrl won't
+ * have a path starting // without a host); typed as Rex writes it, as
+ * \\.\pipe\NAME, or "unix:" for the default one.
+ *
  * An http(s) address may name the account to use on the server, as Rex's
  * login server has it: https://ACCOUNT@host. It is offered as a
  * rex.as.ACCOUNT subprotocol, never sent as credentials.
@@ -36,10 +41,12 @@ QUrl parse(const QString &typed);
 // A server URL that can be connected to: http(s) with a host, or unix with
 // a socket path.
 bool isValid(const QUrl &server);
+// Whether it's a local server: a Unix socket, or a Windows named pipe.
 bool isUnix(const QUrl &server);
-// The socket's path, for a unix URL.
+// The socket's path, or the pipe's (\\.\pipe\NAME), for a local server.
 QString socketPath(const QUrl &server);
-// Rex's default local socket ("" when there's no runtime directory).
+// Rex's default local socket ("" when there's no runtime directory); on
+// Windows its pipe, \\.\pipe\rex-<SID>.
 QString defaultSocket();
 // The account named in an http(s) address ("" when none).
 QString account(const QUrl &server);
