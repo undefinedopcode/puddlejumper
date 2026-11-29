@@ -17,12 +17,14 @@
  * Dev tool only; never installed.
  */
 
+#include "rexclient.h"
 #include "rexsocket.h"
 #include "rexsshauth.h"
 
 #include <QCoreApplication>
 #include <QSettings>
 #include <QEventLoop>
+#include <QJsonObject>
 #include <QTimer>
 
 #include <cstdio>
@@ -142,6 +144,22 @@ int main(int argc, char **argv)
     Outcome unknown = attempt(other);
     check(!unknown.connected && unknown.reason.contains(QLatin1String("no-such-account-x7")),
           "an account that isn't there: refused, with the server's reason", unknown.reason);
+
+    // As the app lists sessions: a call made before the welcome hears the
+    // refusal's reason, not just "closed".
+    {
+        RexControl control;
+        QString message;
+        QEventLoop loop;
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        control.open(root);
+        control.request(QStringLiteral("session.list"), {}, [&](const QJsonObject &, const QJsonObject &error) {
+            message = error.value(QLatin1String("message")).toString();
+            loop.quit();
+        });
+        loop.exec();
+        check(message == refused.reason, "a call waiting on a refused connection: the server's reason", message);
+    }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

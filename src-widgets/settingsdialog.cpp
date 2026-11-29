@@ -1444,6 +1444,15 @@ QWidget *SettingsDialog::buildServersPage()
     m_serverAdaptive = new QCheckBox(tr("Lower quality while the screen is busy"), m_serverFormBox);
     m_serverForm->addRow(tr("Quality"), m_serverAdaptive);
 
+    m_serverSignIn = new QLineEdit(m_serverFormBox);
+    m_serverSignIn->setPlaceholderText(tr("Only behind a sign-in page (an auth proxy)"));
+    m_serverSignIn->setToolTip(tr("A command that gets through an identity-aware proxy in front of the server "
+                                  "(Cloudflare Access, Pomerium, oauth2-proxy). Run by the shell with "
+                                  "ATLANTIS_SERVER set to the server's address, it prints the headers to send, "
+                                  "one \u201cName: value\u201d per line, or a bearer token. For Cloudflare Access:\n\n"
+                                  "echo \"cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)\""));
+    m_serverForm->addRow(tr("Sign-in command"), m_serverSignIn);
+
     right->addWidget(m_serverFormBox);
     // In the form's place while no server is chosen (or there are none).
     m_serverEmpty = new QLabel(page);
@@ -1499,7 +1508,7 @@ QWidget *SettingsDialog::buildServersPage()
         updateServerFields();
         commitServerForm();
     });
-    for (QLineEdit *e : {m_serverName, m_serverAddress, m_serverSession, m_serverUser})
+    for (QLineEdit *e : {m_serverName, m_serverAddress, m_serverSession, m_serverUser, m_serverSignIn})
         connect(e, &QLineEdit::editingFinished, this, &SettingsDialog::commitServerForm);
     for (QCheckBox *c : {m_serverReducedColour, m_serverAdaptive})
         connect(c, &QCheckBox::toggled, this, &SettingsDialog::commitServerForm);
@@ -1553,6 +1562,7 @@ void SettingsDialog::loadServerIntoForm(const QString &id)
     m_serverUser->setText(s.user);
     m_serverReducedColour->setChecked(s.reducedColour);
     m_serverAdaptive->setChecked(s.adaptive);
+    m_serverSignIn->setText(s.signInCommand);
     updateServerFields();
     m_loadingServer = false;
 }
@@ -1565,6 +1575,7 @@ void SettingsDialog::updateServerFields()
     m_serverForm->setRowVisible(m_serverUser, kind == SavedServer::Vnc || kind == SavedServer::Rdp);
     m_serverForm->setRowVisible(m_serverReducedColour, kind == SavedServer::Vnc);
     m_serverForm->setRowVisible(m_serverAdaptive, kind == SavedServer::Vnc);
+    m_serverForm->setRowVisible(m_serverSignIn, kind == SavedServer::Rex);
     switch (kind) {
     case SavedServer::Rex:
         m_serverAddress->setPlaceholderText(QStringLiteral("http://127.0.0.1:51433"));
@@ -1609,6 +1620,7 @@ void SettingsDialog::commitServerForm()
     s.user = (s.kind == SavedServer::Vnc || s.kind == SavedServer::Rdp) ? m_serverUser->text().trimmed() : QString();
     s.reducedColour = s.kind == SavedServer::Vnc && m_serverReducedColour->isChecked();
     s.adaptive = s.kind == SavedServer::Vnc && m_serverAdaptive->isChecked();
+    s.signInCommand = s.kind == SavedServer::Rex ? m_serverSignIn->text().trimmed() : QString();
     m_servers->save(s);
     item->setText(s.title());
     item->setIcon(serverIcon(s.kind));

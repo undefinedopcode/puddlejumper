@@ -594,9 +594,13 @@ if(TARGET Qt6::WebSockets)
     # Run: ./build/test-rexaccount http://127.0.0.1:PORT
     qt_add_executable(test-rexaccount
         src-widgets/dev/test_rexaccount.cpp
+        src-widgets/rexclient.cpp src-widgets/rexclient.h
         src-widgets/rexsocket.cpp src-widgets/rexsocket.h src-widgets/rexsshauth.cpp src-widgets/rexsshauth.h
+        src-widgets/rexterminalstream.cpp src-widgets/rexterminalstream.h
+        src-widgets/ghosttysnapshot.cpp src-widgets/ghosttysnapshot.h
+        src-widgets/ghosttyreplay.cpp src-widgets/ghosttyreplay.h
     )
-    target_link_libraries(test-rexaccount PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
+    target_link_libraries(test-rexaccount PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebSockets qtermwidget)
     target_include_directories(test-rexaccount PRIVATE src-widgets)
 
     # test-rexsession — RexSession (a Rex tab) with real TerminalWidget panes

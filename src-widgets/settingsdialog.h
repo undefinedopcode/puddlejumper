@@ -129,6 +129,7 @@ private:
     QLineEdit *m_serverUser = nullptr;
     QCheckBox *m_serverReducedColour = nullptr;
     QCheckBox *m_serverAdaptive = nullptr;
+    QLineEdit *m_serverSignIn = nullptr;
     QToolButton *m_serverRemove = nullptr;
     QToolButton *m_serverUp = nullptr;
     QToolButton *m_serverDown = nullptr;

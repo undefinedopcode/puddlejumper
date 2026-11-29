@@ -16,6 +16,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QSslError>
 #include <QTimer>
 #include <QtEndian>
@@ -352,4 +354,170 @@ void RexSshSignIn::post(const QString &path, const QByteArray &body,
         reply->deleteLater();
         done(status, data, error);
     });
+}
+
+// ---- Sign-in commands, for an auth proxy. -----------------------------------
+
+namespace {
+
+struct ProxyState {
+    QHash<QString, QString> commands;           // by signInKey
+    QHash<QString, rexproxy::Headers> headers;  // by signInKey
+};
+
+ProxyState &proxyState()
+{
+    static ProxyState s;
+    return s;
+}
+
+// A saved address as a server URL (as RexSocket gets it).
+QUrl serverUrl(QString address)
+{
+    address = address.trimmed();
+    if (!address.contains(QLatin1String("://")))
+        address.prepend(QLatin1String("http://"));
+    return QUrl(address);
+}
+
+} // namespace
+
+namespace rexproxy {
+
+QString command(const QUrl &server)
+{
+    const QString saved = proxyState().commands.value(signInKey(server));
+    return saved.isEmpty() ? qEnvironmentVariable("PUDDLEJUMPER_AUTH_COMMAND") : saved;
+}
+
+void setCommands(const QHash<QString, QString> &byAddress)
+{
+    QHash<QString, QString> commands;
+    for (auto it = byAddress.cbegin(); it != byAddress.cend(); ++it) {
+        const QUrl url = serverUrl(it.key());
+        if (url.isValid() && !url.host().isEmpty() && !it.value().trimmed().isEmpty())
+            commands.insert(signInKey(url), it.value().trimmed());
+    }
+    // A changed command: what the old one printed is no use.
+    for (auto it = proxyState().commands.cbegin(); it != proxyState().commands.cend(); ++it)
+        if (commands.value(it.key()) != it.value())
+            proxyState().headers.remove(it.key());
+    proxyState().commands = commands;
+}
+
+Headers headers(const QUrl &server)
+{
+    return proxyState().headers.value(signInKey(server));
+}
+
+void setHeaders(const QUrl &server, const Headers &headers)
+{
+    proxyState().headers.insert(signInKey(server), headers);
+}
+
+void forget(const QUrl &server)
+{
+    proxyState().headers.remove(signInKey(server));
+}
+
+bool parseHeaders(const QByteArray &output, Headers *headers, QString *error)
+{
+    Headers out;
+    for (QByteArray line : output.split('\n')) {
+        line = line.trimmed();
+        if (line.isEmpty())
+            continue;
+        const int colon = line.indexOf(':');
+        const QByteArray name = colon > 0 ? line.left(colon) : QByteArray();
+        if (name.isEmpty() || name.contains(' ') || name.contains('\t')) {
+            if (line.contains(' ') || line.contains('\t')) {
+                *error = QObject::tr("it printed \u201c%1\u201d: want Name: value lines, or a token")
+                             .arg(QString::fromUtf8(line.left(40)));
+                return false;
+            }
+            out << qMakePair(QByteArray("Authorization"), "Bearer " + line);
+            continue;
+        }
+        const QByteArray value = line.mid(colon + 1).trimmed();
+        if (value.isEmpty()) {
+            *error = QObject::tr("it printed no value for %1").arg(QString::fromUtf8(name));
+            return false;
+        }
+        out << qMakePair(name, value);
+    }
+    if (out.isEmpty()) {
+        *error = QObject::tr("it printed nothing");
+        return false;
+    }
+    *headers = out;
+    return true;
+}
+
+} // namespace rexproxy
+
+RexProxySignIn::RexProxySignIn(const QUrl &server, QObject *parent)
+    : QObject(parent)
+    , m_server(server)
+{
+}
+
+void RexProxySignIn::start()
+{
+    const QString command = rexproxy::command(m_server);
+    m_process = new QProcess(this);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    QUrl base = m_server;
+    base.setPath(QString());
+    base.setQuery(QString());
+    base.setFragment(QString());
+    base.setUserInfo(QString());
+    env.insert(QStringLiteral("ATLANTIS_SERVER"), base.toString());
+    m_process->setProcessEnvironment(env);
+#ifdef Q_OS_WIN
+    m_process->setProgram(QStringLiteral("cmd.exe"));
+    m_process->setNativeArguments(QStringLiteral("/d /s /c \"") + command + QLatin1Char('"'));
+#else
+    m_process->setProgram(QStringLiteral("/bin/sh"));
+    m_process->setArguments({QStringLiteral("-c"), command});
+#endif
+    // Time for a sign-in in the browser.
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [this]() {
+        m_process->disconnect(this);
+        m_process->kill();
+        emit failed(tr("the sign-in command took longer than two minutes"));
+        deleteLater();
+    });
+    connect(m_process, &QProcess::errorOccurred, this, [this, timer](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        timer->stop();
+        m_process->disconnect(this);
+        emit failed(tr("the sign-in command didn't start: %1").arg(m_process->errorString()));
+        deleteLater();
+    });
+    connect(m_process, &QProcess::finished, this, [this, timer](int code, QProcess::ExitStatus status) {
+        timer->stop();
+        const QByteArray out = m_process->readAllStandardOutput();
+        if (status != QProcess::NormalExit || code != 0) {
+            QString err = QString::fromUtf8(m_process->readAllStandardError()).trimmed();
+            err = err.section(QLatin1Char('\n'), -1);
+            emit failed(err.isEmpty() ? tr("the sign-in command failed (exit status %1)").arg(code)
+                                      : tr("the sign-in command failed: %1").arg(err));
+        } else {
+            rexproxy::Headers headers;
+            QString why;
+            if (rexproxy::parseHeaders(out, &headers, &why)) {
+                rexproxy::setHeaders(m_server, headers);
+                emit signedIn();
+            } else {
+                emit failed(tr("the sign-in command: %1").arg(why));
+            }
+        }
+        deleteLater();
+    });
+    timer->start(120000);
+    m_process->start();
+    m_process->closeWriteChannel();
 }

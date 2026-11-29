@@ -38,6 +38,7 @@
 #include "rexfilecopy.h"
 #include "rexsession.h"
 #include "rexsocket.h"
+#include "rexsshauth.h"
 #endif
 
 #include <QAction>
@@ -770,6 +771,17 @@ void MainWindow::buildMenus()
     connect(m_serversMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildServersMenu);
     connect(&m_servers, &ServerStore::changed, this, &MainWindow::rebuildServersMenu);
     rebuildServersMenu();
+    // Saved Rex servers' sign-in commands (an auth proxy in front), for
+    // every connection to them.
+    auto signInCommands = [this]() {
+        QHash<QString, QString> commands;
+        for (const SavedServer &s : m_servers.servers())
+            if (s.kind == SavedServer::Rex && !s.signInCommand.isEmpty())
+                commands.insert(s.address, s.signInCommand);
+        rexproxy::setCommands(commands);
+    };
+    connect(&m_servers, &ServerStore::changed, this, signInCommands);
+    signInCommands();
 
     // On macOS, About moves to the application menu (its role).
     auto *help = menuBar()->addMenu(tr("&Help"));

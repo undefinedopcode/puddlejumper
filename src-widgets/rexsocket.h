@@ -133,6 +133,8 @@ private:
     void askWhyRefused(const QString &fallback);
     void openWeb();
     void signIn(const QString &refusal);
+    void proxySignIn(const QString &refusal);
+    void reopenWeb();
 
     QWebSocket *m_web = nullptr;
     QLocalSocket *m_local = nullptr;
@@ -155,4 +157,5 @@ private:
     QString m_tlsReason;     // QWebSocket: why the server's certificate was refused
     QUrl m_server;
     bool m_signInTried = false;  // signed in (with an SSH key) after a refusal, once
+    bool m_proxyTried = false;   // ran the server's sign-in command (an auth proxy), once
 };

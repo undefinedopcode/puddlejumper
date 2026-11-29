@@ -249,6 +249,11 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
 
 void RexSocket::openWeb()
 {
+    // Behind an auth proxy: its sign-in first, unless it's been done.
+    if (!m_proxyTried && !rexproxy::command(m_server).isEmpty() && rexproxy::headers(m_server).isEmpty()) {
+        proxySignIn(QString());
+        return;
+    }
     const QUrl server = m_server;
     const QString path = m_path, subprotocol = m_subprotocol;
     // The account to use (https://ACCOUNT@host), offered as Rex's
@@ -298,8 +303,14 @@ void RexSocket::openWeb()
     url.setFragment(QString());
     url.setUserInfo(QString());  // an account, not credentials
     m_request = QNetworkRequest(url);
+    // What gets through an auth proxy, as its sign-in command said.
+    bool authorization = false;
+    for (const auto &h : rexproxy::headers(server)) {
+        m_request.setRawHeader(h.first, h.second);
+        authorization = authorization || h.first.compare("Authorization", Qt::CaseInsensitive) == 0;
+    }
     // Signed in (with an SSH key): the token goes with every connection.
-    if (const QString token = rexssh::token(server); !token.isEmpty())
+    if (const QString token = rexssh::token(server); !token.isEmpty() && !authorization)
         m_request.setRawHeader("Authorization", "Bearer " + token.toUtf8());
     m_protocols = protocols;
     QWebSocketHandshakeOptions options;
@@ -321,6 +332,8 @@ void RexSocket::askWhyRefused(const QString &fallback)
     request.setUrl(url);
     request.setRawHeader("Sec-WebSocket-Protocol", m_protocols.join(QLatin1String(", ")).toUtf8());
     request.setTransferTimeout(5000);
+    // A proxy's redirect to its sign-in page is the answer, not a page to get.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     QNetworkReply *reply = nam->get(request);
     const QUrl server = url;
     connect(reply, &QNetworkReply::sslErrors, this, [reply, server](const QList<QSslError> &errors) {
@@ -330,8 +343,29 @@ void RexSocket::askWhyRefused(const QString &fallback)
     connect(reply, &QNetworkReply::finished, this, [this, nam, reply, fallback]() {
         const QJsonObject refusal = QJsonDocument::fromJson(reply->readAll()).object();
         const QString why = refusal.value(QLatin1String("error")).toString();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QUrl location = reply->url().resolved(QUrl::fromEncoded(reply->rawHeader("Location")));
         reply->deleteLater();
         nam->deleteLater();
+        // Not the server's refusal (it says why): a sign-in page in front
+        // of it, sent to or refused by.
+        if (why.isEmpty() && (status / 100 == 3 || status == 401 || status == 403)) {
+            location.setQuery(QString());
+            location.setFragment(QString());
+            const QString page = status / 100 == 3 && location.isValid()
+                ? tr("HTTP %1 to %2").arg(status).arg(location.toString())
+                : tr("HTTP %1").arg(status);
+            if (rexproxy::command(m_server).isEmpty()) {
+                finish(tr("%1: a sign-in page in front of the server, it seems; give the server a sign-in "
+                          "command (Settings \u203a Servers) to get through it").arg(page));
+            } else if (!m_proxyTried) {
+                proxySignIn(page);  // what it printed may have expired
+            } else {
+                finish(tr("%1: the sign-in page in front of the server didn't take what the sign-in "
+                          "command printed").arg(page));
+            }
+            return;
+        }
         // Refused, and told that signing in with an SSH key might help.
         if (refusal.value(QLatin1String("methods")).toArray().contains(QLatin1String("ssh")) && !m_signInTried) {
             signIn(why);
@@ -347,19 +381,40 @@ void RexSocket::signIn(const QString &refusal)
     rexssh::forget(m_server);  // a token it no longer takes
     auto *signIn = new RexSshSignIn(m_server, this);
     connect(signIn, &RexSshSignIn::signedIn, this, [this]() {
-        if (m_done)
-            return;
-        m_web->disconnect(this);
-        m_web->deleteLater();
-        m_web = nullptr;
-        m_opened = m_asking = false;
-        m_tlsReason.clear();
-        openWeb();
+        if (!m_done)
+            reopenWeb();
     });
     connect(signIn, &RexSshSignIn::failed, this, [this, refusal](const QString &why) {
         finish(refusal.isEmpty() ? tr("signing in: %1").arg(why) : tr("%1; signing in: %2").arg(refusal, why));
     });
     signIn->start();
+}
+
+void RexSocket::proxySignIn(const QString &refusal)
+{
+    m_proxyTried = true;
+    rexproxy::forget(m_server);
+    auto *run = new RexProxySignIn(m_server, this);
+    connect(run, &RexProxySignIn::signedIn, this, [this]() {
+        if (!m_done)
+            reopenWeb();
+    });
+    connect(run, &RexProxySignIn::failed, this, [this, refusal](const QString &why) {
+        finish(refusal.isEmpty() ? why : tr("%1; %2").arg(refusal, why));
+    });
+    run->start();
+}
+
+void RexSocket::reopenWeb()
+{
+    if (m_web) {
+        m_web->disconnect(this);
+        m_web->deleteLater();
+        m_web = nullptr;
+    }
+    m_opened = m_asking = false;
+    m_tlsReason.clear();
+    openWeb();
 }
 
 void RexSocket::sendTextMessage(const QString &text)
@@ -389,6 +444,8 @@ void RexSocket::sendBinaryMessage(const QByteArray &data)
 
 void RexSocket::abort()
 {
+    if (!m_web && !m_local)
+        finish(tr("cancelled"));  // still signing in
     if (m_web)
         m_web->abort();
     if (m_local)
@@ -397,6 +454,8 @@ void RexSocket::abort()
 
 void RexSocket::close()
 {
+    if (!m_web && !m_local)
+        finish(tr("cancelled"));  // still signing in
     if (m_web)
         m_web->close();
     if (m_local) {

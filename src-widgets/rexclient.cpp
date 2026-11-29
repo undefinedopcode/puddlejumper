@@ -120,12 +120,15 @@ void RexControl::dropSocket()
     m_keyed.clear();
     const auto replies = std::exchange(m_replies, {});
     const auto waiting = std::exchange(m_waiting, {});
+    // Why the connection went (a refusal's reason, from fail()), not just
+    // that it did: a call made before the welcome is how a caller hears it.
+    const QString why = m_error.isEmpty() ? QStringLiteral("closed") : m_error;
     for (const Reply &r : replies)
         if (r)
-            r({}, errorObject(QStringLiteral("disconnected"), QStringLiteral("closed")));
+            r({}, errorObject(QStringLiteral("disconnected"), why));
     for (const Pending &p : waiting)
         if (p.reply)
-            p.reply({}, errorObject(QStringLiteral("disconnected"), QStringLiteral("closed")));
+            p.reply({}, errorObject(QStringLiteral("disconnected"), why));
     Q_UNUSED(wasReady);
 }
 

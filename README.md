@@ -118,7 +118,12 @@ macOS and Windows.
   SHA-256 and offers to trust it for that host and port, as ssh does a host
   key; compare it with what `atlantis server status` prints. An atlantis
   server that asks for an SSH key is signed in to with ssh-agent's keys,
-  each in turn (atlantis `docs/identity.md`, SSH keys). Saved servers stay in the **Servers** menu,
+  each in turn (atlantis `docs/identity.md`, SSH keys). A server behind an
+  identity-aware proxy (Cloudflare Access, Pomerium, oauth2-proxy) needs a
+  sign-in command, set on its page under **Settings → Servers**: it prints
+  the headers that get past the proxy, such as
+  `echo "cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)"`
+  (atlantis `docs/identity.md`, Auth proxy). Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.

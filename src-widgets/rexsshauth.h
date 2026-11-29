@@ -7,7 +7,9 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
+#include <QPair>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -18,6 +20,7 @@
 
 class QLocalSocket;
 class QNetworkAccessManager;
+class QProcess;
 
 /*
  * Signing in to an atlantis server with an SSH key, over https (or from this
@@ -48,6 +51,55 @@ QString fingerprint(const QByteArray &keyBlob);
 QByteArray keyType(const QByteArray &keyBlob);
 
 } // namespace rexssh
+
+/*
+ * Getting through an identity-aware proxy in front of a server (Cloudflare
+ * Access, Pomerium, oauth2-proxy), which sends a program without its
+ * browser cookie to a sign-in page. A sign-in command, run by the shell with
+ * ATLANTIS_SERVER set to the server's http(s)://host:port, prints the
+ * headers that get through, one "Name: value" per line (a line that is only
+ * a token is "Authorization: Bearer TOKEN"). For Cloudflare Access:
+ *
+ *   echo "cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)"
+ *
+ * Every connection to the server carries them; a refusal runs it again,
+ * once. The command is a saved server's, else $PUDDLEJUMPER_AUTH_COMMAND.
+ */
+namespace rexproxy {
+
+using Headers = QList<QPair<QByteArray, QByteArray>>;
+
+QString command(const QUrl &server);
+// The saved servers' commands, by address as saved.
+void setCommands(const QHash<QString, QString> &byAddress);
+// What the command last printed for this server (empty: not run yet).
+Headers headers(const QUrl &server);
+void setHeaders(const QUrl &server, const Headers &headers);
+void forget(const QUrl &server);
+// Reads a command's output; false (and why) if it isn't headers.
+bool parseHeaders(const QByteArray &output, Headers *headers, QString *error);
+
+} // namespace rexproxy
+
+/*
+ * Runs a server's sign-in command (rexproxy), and keeps what it printed.
+ */
+class RexProxySignIn : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit RexProxySignIn(const QUrl &server, QObject *parent = nullptr);
+    void start();
+
+signals:
+    void signedIn();
+    void failed(const QString &reason);
+
+private:
+    QUrl m_server;
+    QProcess *m_process = nullptr;
+};
 
 /*
  * A small ssh-agent client ($SSH_AUTH_SOCK; on Windows, OpenSSH's agent
