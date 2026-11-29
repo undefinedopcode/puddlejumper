@@ -309,7 +309,12 @@ void RexSocket::openWeb()
         m_request.setRawHeader(h.first, h.second);
         authorization = authorization || h.first.compare("Authorization", Qt::CaseInsensitive) == 0;
     }
-    // Signed in (with an SSH key): the token goes with every connection.
+    // Signed in with an identity provider, or an SSH key: the token goes
+    // with every connection.
+    if (const QString id = rexoidc::idToken(server); !id.isEmpty() && !authorization) {
+        m_request.setRawHeader("Authorization", "Bearer " + id.toUtf8());
+        authorization = true;
+    }
     if (const QString token = rexssh::token(server); !token.isEmpty() && !authorization)
         m_request.setRawHeader("Authorization", "Bearer " + token.toUtf8());
     m_protocols = protocols;
@@ -366,9 +371,16 @@ void RexSocket::askWhyRefused(const QString &fallback)
             }
             return;
         }
-        // Refused, and told that signing in with an SSH key might help.
-        if (refusal.value(QLatin1String("methods")).toArray().contains(QLatin1String("ssh")) && !m_signInTried) {
+        // Refused, and told that signing in might help: with an SSH key,
+        // then with an identity provider.
+        const QJsonArray methods = refusal.value(QLatin1String("methods")).toArray();
+        m_offersOidc = methods.contains(QLatin1String("oidc"));
+        if (methods.contains(QLatin1String("ssh")) && !m_signInTried) {
             signIn(why);
+            return;
+        }
+        if (m_offersOidc && !m_oidcTried) {
+            oidcSignIn(why);
             return;
         }
         finish(why.isEmpty() ? fallback : why);
@@ -385,6 +397,10 @@ void RexSocket::signIn(const QString &refusal)
             reopenWeb();
     });
     connect(signIn, &RexSshSignIn::failed, this, [this, refusal](const QString &why) {
+        if (m_offersOidc && !m_oidcTried) {
+            oidcSignIn(refusal);  // no key would do: an identity provider might
+            return;
+        }
         finish(refusal.isEmpty() ? tr("signing in: %1").arg(why) : tr("%1; signing in: %2").arg(refusal, why));
     });
     signIn->start();
@@ -401,6 +417,20 @@ void RexSocket::proxySignIn(const QString &refusal)
     });
     connect(run, &RexProxySignIn::failed, this, [this, refusal](const QString &why) {
         finish(refusal.isEmpty() ? why : tr("%1; %2").arg(refusal, why));
+    });
+    run->start();
+}
+
+void RexSocket::oidcSignIn(const QString &refusal)
+{
+    m_oidcTried = true;
+    auto *run = new RexOidcSignIn(m_server, this);
+    connect(run, &RexOidcSignIn::signedIn, this, [this]() {
+        if (!m_done)
+            reopenWeb();
+    });
+    connect(run, &RexOidcSignIn::failed, this, [this, refusal](const QString &why) {
+        finish(refusal.isEmpty() ? tr("signing in: %1").arg(why) : tr("%1; signing in: %2").arg(refusal, why));
     });
     run->start();
 }

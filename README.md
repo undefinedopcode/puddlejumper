@@ -123,7 +123,10 @@ macOS and Windows.
   sign-in command, set on its page under **Settings → Servers**: it prints
   the headers that get past the proxy, such as
   `echo "cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)"`
-  (atlantis `docs/identity.md`, Auth proxy). Saved servers stay in the **Servers** menu,
+  (atlantis `docs/identity.md`, Auth proxy). One that signs in with an
+  identity provider (Google, Entra ID, Okta) opens it in the browser, and
+  renews the sign-in while PuddleJumper runs (atlantis `docs/identity.md`,
+  OIDC). Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.

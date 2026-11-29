@@ -8,6 +8,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QPair>
 #include <QObject>
@@ -21,6 +22,7 @@
 class QLocalSocket;
 class QNetworkAccessManager;
 class QProcess;
+class QTcpServer;
 
 /*
  * Signing in to an atlantis server with an SSH key, over https (or from this
@@ -161,4 +163,62 @@ private:
     QList<SshAgent::Identity> m_keys;
     int m_next = 0;
     QStringList m_refusals;  // why each key tried was refused
+};
+
+/*
+ * Signing in to an atlantis server with an identity provider (Google, Entra
+ * ID, Okta, any OpenID Connect issuer): the server says which provider, and
+ * the app registered with it (GET /api/auth/oidc); the system browser signs
+ * in there (authorization code with PKCE, redirected back to a loopback
+ * port); and the ID token goes with every connection, as Authorization:
+ * Bearer. A server asks for it by refusing a connection with "methods":
+ * ["oidc"]. The refresh token renews it, for as long as the app runs.
+ */
+namespace rexoidc {
+
+// The ID token for a server ("" when none, or it has expired), and who it
+// names ("alice@example.com (https://accounts.google.com)").
+QString idToken(const QUrl &server);
+QString signedInAs(const QUrl &server);
+void forget(const QUrl &server);
+// How the browser is opened: the app sets QDesktopServices::openUrl; by
+// default the address is printed on stderr. False: it couldn't be.
+void setBrowser(std::function<bool(const QUrl &)> open);
+// PKCE's S256 challenge for a verifier (RFC 7636).
+QByteArray codeChallenge(const QByteArray &verifier);
+
+} // namespace rexoidc
+
+/*
+ * One OIDC sign-in: renewed with the refresh token if there is one, else in
+ * the browser (given five minutes).
+ */
+class RexOidcSignIn : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit RexOidcSignIn(const QUrl &server, QObject *parent = nullptr);
+    void start();
+
+signals:
+    void signedIn();
+    void failed(const QString &reason);
+
+private:
+    void discover(const QJsonObject &issuer);
+    void browse();
+    void onCallback();
+    void exchange(const QList<QPair<QString, QString>> &form);
+    void get(const QUrl &url, bool server, std::function<void(int, const QByteArray &, const QString &)> done);
+    void fail(const QString &reason);
+
+    QUrl m_server;  // http(s)://host:port
+    QNetworkAccessManager *m_nam = nullptr;
+    QTcpServer *m_listener = nullptr;
+    QString m_issuer, m_clientId, m_clientSecret, m_scopes;
+    QUrl m_authorize, m_token;
+    QByteArray m_verifier, m_state;
+    QString m_redirect;
+    bool m_done = false;
 };

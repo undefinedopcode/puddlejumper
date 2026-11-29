@@ -10,10 +10,12 @@
 #include "disclaim.h"
 #include "formername.h"
 #include "programresume.h"
+#include "rexsshauth.h"
 #include "settings.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDesktopServices>
 #include <QTimer>
 #include <QDebug>
 #include <QDir>
@@ -86,6 +88,9 @@ int main(int argc, char *argv[])
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
 #endif
     QApplication app(argc, argv);
+    // Signing in to an atlantis server with an identity provider: in the
+    // system browser.
+    rexoidc::setBrowser([](const QUrl &url) { return QDesktopServices::openUrl(url); });
     // Must match the QML build so both share one config file.
     app.setOrganizationName(QStringLiteral("puddlejumper"));
     app.setApplicationName(QStringLiteral("puddlejumper"));

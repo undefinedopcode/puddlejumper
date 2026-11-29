@@ -8,6 +8,7 @@
 #include "rexsocket.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,10 +18,16 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QRandomGenerator>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QUrlQuery>
 #include <QProcessEnvironment>
 #include <QSslError>
 #include <QTimer>
 #include <QtEndian>
+
+#include <cstdio>
 
 namespace {
 
@@ -520,4 +527,318 @@ void RexProxySignIn::start()
     timer->start(120000);
     m_process->start();
     m_process->closeWriteChannel();
+}
+
+// ---- OIDC sign-in. ----------------------------------------------------------
+
+namespace {
+
+struct OidcSignIn {
+    QString idToken, refreshToken, issuer, who;
+    qint64 expires = 0;  // seconds since the epoch
+};
+
+QHash<QString, OidcSignIn> &oidcSignIns()
+{
+    static QHash<QString, OidcSignIn> h;
+    return h;
+}
+
+std::function<bool(const QUrl &)> &browser()
+{
+    static std::function<bool(const QUrl &)> open = [](const QUrl &url) {
+        std::fprintf(stderr, "Sign in at: %s\n", url.toString(QUrl::FullyEncoded).toUtf8().constData());
+        return true;
+    };
+    return open;
+}
+
+QByteArray randomUrlSafe(int bytes)
+{
+    QByteArray b(bytes, Qt::Uninitialized);
+    for (int i = 0; i < bytes; ++i)
+        b[i] = char(QRandomGenerator::system()->bounded(256));
+    return b.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+}
+
+// A JWT's claims, unverified (the server checks it; this is only to know
+// when it ends and whom it names).
+QJsonObject jwtClaims(const QString &token)
+{
+    const QStringList parts = token.split(QLatin1Char('.'));
+    if (parts.size() != 3)
+        return {};
+    return QJsonDocument::fromJson(QByteArray::fromBase64(parts.at(1).toLatin1(), QByteArray::Base64UrlEncoding)).object();
+}
+
+QString oneLine(const QByteArray &body)
+{
+    const QJsonObject o = QJsonDocument::fromJson(body).object();
+    QString why = o.value(QLatin1String("error_description")).toString();
+    if (why.isEmpty())
+        why = o.value(QLatin1String("error")).toString();
+    if (why.isEmpty())
+        why = QString::fromUtf8(body.left(120)).simplified();
+    return why;
+}
+
+} // namespace
+
+namespace rexoidc {
+
+QString idToken(const QUrl &server)
+{
+    const OidcSignIn in = oidcSignIns().value(signInKey(server));
+    if (in.idToken.isEmpty() || QDateTime::currentSecsSinceEpoch() > in.expires - 30)
+        return {};
+    return in.idToken;
+}
+
+QString signedInAs(const QUrl &server)
+{
+    return oidcSignIns().value(signInKey(server)).who;
+}
+
+void forget(const QUrl &server)
+{
+    oidcSignIns().remove(signInKey(server));
+}
+
+void setBrowser(std::function<bool(const QUrl &)> open)
+{
+    browser() = std::move(open);
+}
+
+QByteArray codeChallenge(const QByteArray &verifier)
+{
+    return QCryptographicHash::hash(verifier, QCryptographicHash::Sha256)
+        .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+}
+
+} // namespace rexoidc
+
+RexOidcSignIn::RexOidcSignIn(const QUrl &server, QObject *parent)
+    : QObject(parent)
+{
+    m_server = server;
+    m_server.setUserInfo(QString());
+    m_server.setPath(QString());
+    m_server.setQuery(QString());
+    m_server.setFragment(QString());
+    if (m_server.scheme() == QLatin1String("wss"))
+        m_server.setScheme(QStringLiteral("https"));
+    else if (m_server.scheme() == QLatin1String("ws"))
+        m_server.setScheme(QStringLiteral("http"));
+    m_nam = new QNetworkAccessManager(this);
+}
+
+void RexOidcSignIn::fail(const QString &reason)
+{
+    if (m_done)
+        return;
+    m_done = true;
+    emit failed(reason);
+    deleteLater();
+}
+
+void RexOidcSignIn::get(const QUrl &url, bool server, std::function<void(int, const QByteArray &, const QString &)> done)
+{
+    QNetworkRequest request(url);
+    request.setRawHeader("Accept", "application/json");
+    request.setTransferTimeout(15000);
+    QNetworkReply *reply = m_nam->get(request);
+    if (server) {  // the atlantis server: its certificate may be one trusted by hand
+        const QUrl s = m_server;
+        connect(reply, &QNetworkReply::sslErrors, this, [reply, s](const QList<QSslError> &errors) {
+            if (rextrust::accept(s, errors, reply->sslConfiguration().peerCertificate(), nullptr))
+                reply->ignoreSslErrors();
+        });
+    }
+    connect(reply, &QNetworkReply::finished, this, [reply, done]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = reply->readAll();
+        const QString error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
+        reply->deleteLater();
+        done(status, data, error);
+    });
+}
+
+void RexOidcSignIn::start()
+{
+    QUrl info = m_server;
+    info.setPath(QStringLiteral("/api/auth/oidc"));
+    get(info, true, [this](int status, const QByteArray &body, const QString &error) {
+        const QJsonArray issuers = QJsonDocument::fromJson(body).object().value(QLatin1String("issuers")).toArray();
+        if (status != 200 || issuers.isEmpty()) {
+            fail(error.isEmpty() ? tr("the server names no identity provider (HTTP %1)").arg(status)
+                                 : tr("asking the server whom to sign in with: %1").arg(error));
+            return;
+        }
+        discover(issuers.first().toObject());
+    });
+}
+
+void RexOidcSignIn::discover(const QJsonObject &issuer)
+{
+    m_issuer = issuer.value(QLatin1String("issuer")).toString();
+    m_clientId = issuer.value(QLatin1String("client_id")).toString();
+    m_clientSecret = issuer.value(QLatin1String("client_secret")).toString();
+    QStringList scopes;
+    for (const QJsonValue &v : issuer.value(QLatin1String("scopes")).toArray())
+        scopes << v.toString();
+    if (scopes.isEmpty())
+        scopes = {QStringLiteral("openid"), QStringLiteral("email"), QStringLiteral("profile")};
+    m_scopes = scopes.join(QLatin1Char(' '));
+    const QUrl issuerUrl(m_issuer);
+    const bool loopback = issuerUrl.host() == QLatin1String("127.0.0.1") || issuerUrl.host() == QLatin1String("localhost");
+    if (m_clientId.isEmpty() || (issuerUrl.scheme() != QLatin1String("https") && !loopback)) {
+        fail(tr("the server's identity provider %1 isn't an https issuer with a client ID").arg(m_issuer));
+        return;
+    }
+    QUrl well(m_issuer + QStringLiteral("/.well-known/openid-configuration"));
+    if (m_issuer.endsWith(QLatin1Char('/')))
+        well = QUrl(m_issuer + QStringLiteral(".well-known/openid-configuration"));
+    get(well, false, [this](int status, const QByteArray &body, const QString &error) {
+        const QJsonObject d = QJsonDocument::fromJson(body).object();
+        m_authorize = QUrl(d.value(QLatin1String("authorization_endpoint")).toString());
+        m_token = QUrl(d.value(QLatin1String("token_endpoint")).toString());
+        if (status != 200 || !m_authorize.isValid() || !m_token.isValid() || m_authorize.isEmpty() || m_token.isEmpty()) {
+            fail(error.isEmpty() ? tr("%1's OpenID configuration: HTTP %2").arg(m_issuer).arg(status)
+                                 : tr("%1's OpenID configuration: %2").arg(m_issuer, error));
+            return;
+        }
+        // Renewed without the browser, if it can be.
+        const OidcSignIn old = oidcSignIns().value(signInKey(m_server));
+        if (!old.refreshToken.isEmpty() && old.issuer == m_issuer) {
+            exchange({{QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
+                      {QStringLiteral("refresh_token"), old.refreshToken}});
+            return;
+        }
+        browse();
+    });
+}
+
+void RexOidcSignIn::browse()
+{
+    m_listener = new QTcpServer(this);
+    if (!m_listener->listen(QHostAddress::LocalHost, 0)) {
+        fail(tr("no loopback port for the sign-in to come back to: %1").arg(m_listener->errorString()));
+        return;
+    }
+    connect(m_listener, &QTcpServer::newConnection, this, &RexOidcSignIn::onCallback);
+    m_redirect = QStringLiteral("http://127.0.0.1:%1/callback").arg(m_listener->serverPort());
+    m_verifier = randomUrlSafe(48);
+    m_state = randomUrlSafe(16);
+    QUrl url = m_authorize;
+    QUrlQuery q(url);
+    q.addQueryItem(QStringLiteral("response_type"), QStringLiteral("code"));
+    q.addQueryItem(QStringLiteral("client_id"), m_clientId);
+    q.addQueryItem(QStringLiteral("redirect_uri"), m_redirect);
+    q.addQueryItem(QStringLiteral("scope"), m_scopes);
+    q.addQueryItem(QStringLiteral("state"), QString::fromLatin1(m_state));
+    q.addQueryItem(QStringLiteral("code_challenge"), QString::fromLatin1(rexoidc::codeChallenge(m_verifier)));
+    q.addQueryItem(QStringLiteral("code_challenge_method"), QStringLiteral("S256"));
+    url.setQuery(q);
+    QTimer::singleShot(5 * 60 * 1000, this, [this]() { fail(tr("the sign-in in the browser took longer than five minutes")); });
+    if (!browser()(url))
+        fail(tr("couldn't open the browser to sign in at %1").arg(url.toString()));
+}
+
+void RexOidcSignIn::onCallback()
+{
+    while (QTcpSocket *sock = m_listener->nextPendingConnection()) {
+        connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+        connect(sock, &QTcpSocket::readyRead, this, [this, sock]() {
+            const QByteArray head = sock->peek(8192);
+            if (!head.contains("\r\n"))
+                return;  // the request line isn't all here yet
+            const QList<QByteArray> line = head.left(head.indexOf("\r\n")).split(' ');
+            sock->readAll();
+            const QUrl target(QString::fromLatin1(line.value(1)));
+            const QUrlQuery q(target);
+            auto answer = [sock](const QByteArray &status, const QString &text) {
+                const QByteArray body = "<!doctype html><meta charset=utf-8><title>PuddleJumper</title>"
+                                        "<body style=\"font: 16px system-ui; margin: 3em\"><p>"
+                    + text.toHtmlEscaped().toUtf8() + "</p></body>";
+                sock->write("HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                sock->disconnectFromHost();
+            };
+            if (line.value(0) != "GET" || target.path() != QLatin1String("/callback")) {
+                answer("404 Not Found", tr("Nothing here."));
+                return;
+            }
+            if (q.queryItemValue(QStringLiteral("state")).toLatin1() != m_state) {
+                answer("400 Bad Request", tr("This sign-in wasn't started by PuddleJumper."));
+                return;  // someone else's: keep waiting for ours
+            }
+            if (const QString error = q.queryItemValue(QStringLiteral("error"), QUrl::FullyDecoded); !error.isEmpty()) {
+                const QString why = q.queryItemValue(QStringLiteral("error_description"), QUrl::FullyDecoded);
+                answer("200 OK", tr("Not signed in: %1").arg(why.isEmpty() ? error : why));
+                fail(tr("the identity provider said: %1").arg(why.isEmpty() ? error : why));
+                return;
+            }
+            answer("200 OK", tr("Signed in. You can close this tab and go back to PuddleJumper."));
+            m_listener->close();
+            exchange({{QStringLiteral("grant_type"), QStringLiteral("authorization_code")},
+                      {QStringLiteral("code"), q.queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded)},
+                      {QStringLiteral("redirect_uri"), m_redirect},
+                      {QStringLiteral("code_verifier"), QString::fromLatin1(m_verifier)}});
+        });
+    }
+}
+
+void RexOidcSignIn::exchange(const QList<QPair<QString, QString>> &form)
+{
+    QList<QPair<QString, QString>> all = form;
+    all << qMakePair(QStringLiteral("client_id"), m_clientId);
+    if (!m_clientSecret.isEmpty())
+        all << qMakePair(QStringLiteral("client_secret"), m_clientSecret);
+    QByteArray body;
+    for (const auto &[k, v] : all)
+        body += (body.isEmpty() ? "" : "&") + QUrl::toPercentEncoding(k) + '=' + QUrl::toPercentEncoding(v);
+    QNetworkRequest request(m_token);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+    request.setRawHeader("Accept", "application/json");
+    request.setTransferTimeout(15000);
+    const bool refreshing = form.value(0).second == QLatin1String("refresh_token");
+    QNetworkReply *reply = m_nam->post(request, body);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, refreshing]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = reply->readAll();
+        const QString netError = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
+        reply->deleteLater();
+        const QJsonObject o = QJsonDocument::fromJson(data).object();
+        const QString id = o.value(QLatin1String("id_token")).toString();
+        if (status != 200 || id.isEmpty()) {
+            if (refreshing) {  // the refresh token is no good now: the browser, then
+                oidcSignIns().remove(signInKey(m_server));
+                browse();
+                return;
+            }
+            fail(status == 200 ? tr("the identity provider gave no ID token")
+                               : tr("the identity provider refused the sign-in: %1")
+                                     .arg(netError.isEmpty() || !data.isEmpty() ? oneLine(data) : netError));
+            return;
+        }
+        OidcSignIn in = oidcSignIns().value(signInKey(m_server));
+        const QJsonObject claims = jwtClaims(id);
+        in.idToken = id;
+        if (const QString r = o.value(QLatin1String("refresh_token")).toString(); !r.isEmpty())
+            in.refreshToken = r;
+        in.issuer = m_issuer;
+        in.expires = qint64(claims.value(QLatin1String("exp")).toDouble());
+        if (in.expires == 0)
+            in.expires = QDateTime::currentSecsSinceEpoch() + o.value(QLatin1String("expires_in")).toInt(3600);
+        QString name = claims.value(QLatin1String("email")).toString();
+        if (name.isEmpty())
+            name = claims.value(QLatin1String("preferred_username")).toString();
+        if (name.isEmpty())
+            name = claims.value(QLatin1String("sub")).toString();
+        in.who = tr("%1 (%2)").arg(name, m_issuer);
+        oidcSignIns().insert(signInKey(m_server), in);
+        m_done = true;
+        emit signedIn();
+        deleteLater();
+    });
 }

@@ -25,6 +25,8 @@
 #include <QSettings>
 #include <QEventLoop>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QTimer>
 
 #include <cstdio>
@@ -72,6 +74,16 @@ int main(int argc, char **argv)
     QCoreApplication::setOrganizationName(QStringLiteral("puddlejumper-test"));
     QCoreApplication::setApplicationName(QStringLiteral("test-rexaccount"));
     const QString me = qEnvironmentVariable("USER");
+    // An OIDC sign-in's "browser": fetches the sign-in page and follows its
+    // redirects (a stand-in identity provider approves at once, and sends
+    // it back to the loopback port).
+    auto *nam = new QNetworkAccessManager(&app);
+    rexoidc::setBrowser([nam](const QUrl &url) {
+        std::printf("     (browser) %s\n", qPrintable(url.adjusted(QUrl::RemoveQuery).toString()));
+        QNetworkReply *reply = nam->get(QNetworkRequest(url));
+        QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+        return true;
+    });
 
     // Addresses.
     const QUrl a = rexaddress::parse(QStringLiteral("alice@build.example:7297"));
@@ -130,6 +142,8 @@ int main(int argc, char **argv)
     mine.setUserName(me);
     Outcome own = attempt(mine);
     check(own.connected, "your own account: connects", own.reason);
+    if (const QString who = rexoidc::signedInAs(server); !who.isEmpty())
+        std::printf("     signed in as %s\n", qPrintable(who));
 
     QUrl root = server;
     root.setUserName(QStringLiteral("root"));
@@ -159,6 +173,18 @@ int main(int argc, char **argv)
         });
         loop.exec();
         check(message == refused.reason, "a call waiting on a refused connection: the server's reason", message);
+    }
+
+    // Signed in with an identity provider, its ID token renewed once it
+    // has expired (with the refresh token: no browser), if asked to wait.
+    if (const int wait = qEnvironmentVariableIntValue("TEST_OIDC_RENEW_AFTER"); wait > 0 && !rexoidc::signedInAs(server).isEmpty()) {
+        std::printf("     waiting %d s for the ID token to expire\n", wait);
+        QEventLoop pause;
+        QTimer::singleShot(wait * 1000, &pause, &QEventLoop::quit);
+        pause.exec();
+        check(rexoidc::idToken(server).isEmpty(), "the ID token has expired");
+        Outcome again = attempt(server);
+        check(again.connected && !rexoidc::idToken(server).isEmpty(), "connects again with a renewed ID token", again.reason);
     }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");

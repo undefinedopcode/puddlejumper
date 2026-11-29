@@ -134,6 +134,7 @@ private:
     void openWeb();
     void signIn(const QString &refusal);
     void proxySignIn(const QString &refusal);
+    void oidcSignIn(const QString &refusal);
     void reopenWeb();
 
     QWebSocket *m_web = nullptr;
@@ -158,4 +159,6 @@ private:
     QUrl m_server;
     bool m_signInTried = false;  // signed in (with an SSH key) after a refusal, once
     bool m_proxyTried = false;   // ran the server's sign-in command (an auth proxy), once
+    bool m_oidcTried = false;    // signed in with an identity provider after a refusal, once
+    bool m_offersOidc = false;   // the refusal offered that
 };
