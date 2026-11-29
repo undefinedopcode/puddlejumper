@@ -2849,6 +2849,32 @@ void MainWindow::showTabMenu(int index, const QPoint &globalPos)
         menu.addSeparator();
     }
     menu.addAction(appIcon("plus"), tr("&New Tab"), this, &MainWindow::newTab);
+#ifdef PUDDLEJUMPER_REX
+    // A new session on a server already connected to, without asking for its
+    // address and then picking "New session": one entry for one server, a
+    // submenu for several.
+    {
+        QList<QUrl> servers;
+        for (RexSession *s : std::as_const(m_rexSessions))
+            if (!servers.contains(s->server()))
+                servers << s->server();
+        const auto nameOf = [this](const QUrl &server) {
+            const QString named = m_servers.rexServer(server.toString()).name;
+            return named.isEmpty() ? rexaddress::displayName(server) : named;
+        };
+        QPointer<MainWindow> self(this);
+        if (servers.size() == 1) {
+            const QUrl server = servers.first();
+            menu.addAction(appIcon("plus"), tr("New &Rex Session on %1").arg(nameOf(server)), this,
+                           [self, server]() { if (self) self->openRex(server, QString()); });
+        } else if (servers.size() > 1) {
+            QMenu *on = menu.addMenu(appIcon("plus"), tr("New &Rex Session on"));
+            for (const QUrl &server : std::as_const(servers))
+                on->addAction(nameOf(server), this,
+                              [self, server]() { if (self) self->openRex(server, QString()); });
+        }
+    }
+#endif
     if (m_groupMenu && m_settings.appearance().tabLayout == QStringLiteral("thumbnails")) {
         menu.addSeparator();
         menu.addMenu(m_groupMenu);
