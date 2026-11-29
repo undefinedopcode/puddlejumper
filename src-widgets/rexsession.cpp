@@ -5,6 +5,7 @@
  */
 
 #include "rexsession.h"
+#include "rexsshauth.h"
 
 #include <functional>
 
@@ -437,6 +438,7 @@ void RexSession::attach()
                            applyView(payload.value(QLatin1String("view")).toObject());
                            requestBlocks();
                            sendScripts();  // then the keymap
+                           fetchPrincipal();
                        });
 }
 
@@ -2110,6 +2112,29 @@ void RexSession::tryReconnect()
     showOffline();
     m_control->open(m_server);   // a reconnect under way is dropped first
     attach();
+}
+
+void RexSession::fetchPrincipal()
+{
+    QPointer<RexSession> self(this);
+    m_control->request(QStringLiteral("server.whoami"), {}, [self](const QJsonObject &payload, const QJsonObject &error) {
+        if (!self)
+            return;
+        // A server without it: nothing shown.
+        self->m_principal = error.isEmpty() ? payload.value(QLatin1String("principal")).toObject() : QJsonObject();
+    });
+}
+
+void RexSession::signOut()
+{
+    if (m_finished)
+        return;
+    qCInfo(lcRex) << "signing out of" << m_server;
+    rexsignin::forget(m_server);
+    m_principal = {};
+    m_control->close();
+    goOffline(tr("signed out"));
+    tryReconnect();
 }
 
 void RexSession::reconnectNow()

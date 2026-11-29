@@ -281,9 +281,21 @@ void RexSocket::openWeb()
         // A connection lost without a close frame: QWebSocket still
         // says 1000 then, so the error says so instead.
         m_closeCode = error ? 1006 : int(m_web->closeCode());
+        // https:// to a server that answers in plain http: OpenSSL says
+        // "wrong version number" (or "packet length too long").
+        const bool plain = m_web->error() == QAbstractSocket::SslHandshakeFailedError
+            && (reason.contains(QLatin1String("wrong version number")) || reason.contains(QLatin1String("packet length too long"))
+                || reason.contains(QLatin1String("http request")));
+        if (plain) {
+            QUrl http = m_server;
+            http.setScheme(QStringLiteral("http"));
+            http.setPath(QString());
+            reason = tr("%1 answered without TLS: it isn't an https endpoint. Try %2")
+                         .arg(rexaddress::displayName(m_server), http.toString(QUrl::RemoveUserInfo));
+        }
         if (!m_tlsReason.isEmpty())
             reason = m_tlsReason;  // the certificate: no point asking again
-        else if (error && !m_opened && !m_asking) {
+        else if (error && !m_opened && !m_asking && !plain) {
             askWhyRefused(reason);
             return;
         }

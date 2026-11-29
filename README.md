@@ -126,7 +126,9 @@ macOS and Windows.
   (atlantis `docs/identity.md`, Auth proxy). One that signs in with an
   identity provider (Google, Entra ID, Okta) opens it in the browser, and
   renews the sign-in while PuddleJumper runs (atlantis `docs/identity.md`,
-  OIDC). Saved servers stay in the **Servers** menu,
+  OIDC). The **Servers** menu shows who the current Rex session is signed
+  in as, how, and until when; **Sign Out** forgets the sign-in and connects
+  again, to sign in afresh (another key, or another account). Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.

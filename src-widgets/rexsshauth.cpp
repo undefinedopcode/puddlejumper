@@ -9,6 +9,7 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QLocale>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -67,6 +68,8 @@ bool readString(const QByteArray &b, int *pos, QByteArray *out)
 
 struct Signin {
     QString token, with;
+    qint64 expires = 0;
+    bool cert = false;
 };
 
 QHash<QString, Signin> &signIns()
@@ -96,6 +99,16 @@ QString token(const QUrl &server)
 QString signedInWith(const QUrl &server)
 {
     return signIns().value(signInKey(server)).with;
+}
+
+qint64 expires(const QUrl &server)
+{
+    return signIns().value(signInKey(server)).expires;
+}
+
+bool withCertificate(const QUrl &server)
+{
+    return signIns().value(signInKey(server)).cert;
 }
 
 void forget(const QUrl &server)
@@ -324,7 +337,10 @@ void RexSshSignIn::tryKey()
                              if (const QString until = cert.value(QLatin1String("valid_before")).toString(); !until.isEmpty())
                                  with += tr(", valid until %1").arg(until);
                          }
-                         signIns().insert(signInKey(m_server), {token, with});
+                         const int life = o.value(QLatin1String("expires_in")).toInt();
+                         signIns().insert(signInKey(m_server),
+                                          {token, with, life > 0 ? QDateTime::currentSecsSinceEpoch() + life : 0,
+                                           !cert.isEmpty()});
                          emit signedIn(token);
                          deleteLater();
                          return;
@@ -599,6 +615,16 @@ QString signedInAs(const QUrl &server)
     return oidcSignIns().value(signInKey(server)).who;
 }
 
+qint64 expires(const QUrl &server)
+{
+    return oidcSignIns().value(signInKey(server)).expires;
+}
+
+bool renews(const QUrl &server)
+{
+    return !oidcSignIns().value(signInKey(server)).refreshToken.isEmpty();
+}
+
 void forget(const QUrl &server)
 {
     oidcSignIns().remove(signInKey(server));
@@ -842,3 +868,105 @@ void RexOidcSignIn::exchange(const QList<QPair<QString, QString>> &form)
         deleteLater();
     });
 }
+
+// ---- Who a connection is. ---------------------------------------------------
+
+namespace rexsignin {
+
+QString when(qint64 secs)
+{
+    const QDateTime t = QDateTime::fromSecsSinceEpoch(secs);
+    const QLocale locale;
+    if (t.date() == QDate::currentDate())
+        return locale.toString(t.time(), QLocale::ShortFormat);
+    if (t.daysTo(QDateTime::currentDateTime()) > -7 && t > QDateTime::currentDateTime())
+        return locale.toString(t, QStringLiteral("ddd ")) + locale.toString(t.time(), QLocale::ShortFormat);
+    return locale.toString(t, QLocale::ShortFormat);
+}
+
+bool signedIn(const QUrl &server)
+{
+    return !rexssh::token(server).isEmpty() || !rexoidc::signedInAs(server).isEmpty()
+        || !rexproxy::headers(server).isEmpty();
+}
+
+void forget(const QUrl &server)
+{
+    rexssh::forget(server);
+    rexoidc::forget(server);
+    rexproxy::forget(server);
+}
+
+Identity describe(const QUrl &server, const QJsonObject &p)
+{
+    Identity id;
+    auto field = [&p](const char *key) { return p.value(QLatin1String(key)).toString(); };
+    auto list = [&p](const char *key) {
+        QStringList out;
+        for (const QJsonValue &v : p.value(QLatin1String(key)).toArray())
+            out << v.toString();
+        return out;
+    };
+    const QString kind = field("kind");
+    id.who = field("display");
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (kind == QLatin1String("peer") || kind == QLatin1String("unix")) {
+        id.how = server.scheme() == QLatin1String("ssh") ? QObject::tr("ssh login") : QObject::tr("this machine's user");
+    } else if (kind == QLatin1String("tailscale")) {
+        const QStringList tags = list("tags");
+        id.how = tags.isEmpty() ? QObject::tr("Tailscale") : QObject::tr("Tailscale, tagged %1").arg(tags.join(QLatin1String(", ")));
+    } else if (kind == QLatin1String("ssh") || kind == QLatin1String("ssh-cert")) {
+        if (kind == QLatin1String("ssh")) {
+            id.how = QObject::tr("SSH key %1").arg(field("fingerprint"));
+        } else {
+            id.how = QObject::tr("SSH certificate for %1").arg(list("cert_principals").join(QLatin1String(", ")));
+            if (const QString ca = field("ca"); !ca.isEmpty())
+                id.how += QObject::tr(", from CA %1").arg(ca.left(19) + (ca.size() > 19 ? QStringLiteral("…") : QString()));
+        }
+        if (const qint64 end = rexssh::expires(server); end > now)
+            id.until = rexssh::withCertificate(server)
+                ? QObject::tr("until %1, then a new certificate is needed").arg(when(end))
+                : QObject::tr("until %1, then signs in again with the key").arg(when(end));
+    } else if (kind == QLatin1String("oidc")) {
+        const QString issuer = field("issuer");
+        const QString host = QUrl(issuer).host().isEmpty() ? issuer : QUrl(issuer).host();
+        if (!rexoidc::signedInAs(server).isEmpty()) {
+            id.how = QObject::tr("OIDC, %1").arg(host);
+            if (const qint64 end = rexoidc::expires(server); end > 0)
+                id.until = rexoidc::renews(server)
+                    ? QObject::tr("until %1, renewed by itself").arg(when(end))
+                    : QObject::tr("until %1, then signs in again in the browser").arg(when(end));
+        } else {
+            id.how = QObject::tr("auth proxy, %1").arg(host);
+        }
+    } else if (kind == QLatin1String("anonymous") || id.who == QLatin1String("anonymous")) {
+        id.who = QObject::tr("anonymous");
+        id.how = QObject::tr("not signed in");
+    } else {
+        id.how = kind;
+    }
+    if (id.who.isEmpty())
+        id.who = field("subject").isEmpty() ? kind : field("subject");
+
+    QStringList lines;
+    for (auto it = p.begin(); it != p.end(); ++it) {
+        QString v;
+        if (it->isArray()) {
+            QStringList parts;
+            for (const QJsonValue &e : it->toArray())
+                parts << e.toVariant().toString();
+            v = parts.join(QLatin1String(", "));
+        } else {
+            v = it->toVariant().toString();
+        }
+        if (!v.isEmpty())
+            lines << it.key() + QLatin1String(": ") + v;
+    }
+    if (!id.until.isEmpty())
+        lines << QObject::tr("sign-in: %1").arg(id.until);
+    id.details = lines.join(QLatin1Char('\n'));
+    id.signedIn = signedIn(server);
+    return id;
+}
+
+} // namespace rexsignin

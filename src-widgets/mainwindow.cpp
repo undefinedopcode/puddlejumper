@@ -2013,6 +2013,27 @@ void MainWindow::rebuildServersMenu()
                 copyFromRex(session, currentTerminal());
         });
         m_serversMenu->addSeparator();
+        // Who this session is connected as, and signing out.
+        const QString host = rexaddress::displayName(rex->server());
+        if (const QJsonObject principal = rex->principal(); rex->isAttached() && !principal.isEmpty()) {
+            const rexsignin::Identity id = rexsignin::describe(rex->server(), principal);
+            QAction *who = m_serversMenu->addAction(appIcon("user"), tr("Signed in to %1 as %2").arg(host, id.who));
+            who->setEnabled(false);
+            who->setToolTip(id.details);
+            who->setStatusTip(id.how);
+            QAction *how = m_serversMenu->addAction(id.until.isEmpty() ? id.how : id.how + QStringLiteral(" · ") + id.until);
+            how->setEnabled(false);
+            how->setToolTip(id.details);
+        }
+        if (rexsignin::signedIn(rex->server())) {
+            QAction *out = m_serversMenu->addAction(tr("Sign &Out of %1").arg(host), this, [session]() {
+                if (session)
+                    session->signOut();
+            });
+            out->setStatusTip(tr("Forget this app's sign-in to %1 and connect again, signing in afresh").arg(host));
+            out->setToolTip(out->statusTip());
+        }
+        m_serversMenu->addSeparator();
         m_serversMenu->addAction(tr("&Detach Rex Session “%1”").arg(rex->label()), this, [session]() {
             if (session)
                 session->detach();

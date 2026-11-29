@@ -95,6 +95,14 @@ public:
     /* Try now (the overlay's Reconnect). */
     void reconnectNow();
 
+    /* Who this connection is, as the server says (server.whoami's
+     * principal; empty until it answers, or if it can't). */
+    QJsonObject principal() const { return m_principal; }
+    /* Forgets this app's sign-ins for the server (SSH, OIDC, a sign-in
+     * command's headers) and connects again: signing in afresh, as whoever
+     * the server and the browser or agent now say. */
+    void signOut();
+
     /* Its windows as last seen, saved so that a restore while the server
      * is away can show them (as placeholders) until it is back. */
     struct SavedWindow
@@ -317,6 +325,7 @@ private:
     void onMarker(Block *b, const QJsonObject &marker);
     void onEvent(const QJsonObject &event);
     void fetchKeymap();
+    void fetchPrincipal();
     void sendInput(Block *b, const QByteArray &bytes);
     void sendSize(Block *b, const QSize &cells, bool again = false);
     void checkSize(Block *b);
@@ -364,6 +373,7 @@ private:
     QUrl m_server;
     QString m_sessionId;
     QString m_label;
+    QJsonObject m_principal;  // server.whoami
     QString m_activeWindow;  // the server's active window
     int m_focusRequests = 0;  // focus_window asked and not yet answered
     bool m_viewApplied = false;  // a view has been: active window changes are followed

@@ -39,6 +39,10 @@ namespace rexssh {
 // principals and end).
 QString token(const QUrl &server);
 QString signedInWith(const QUrl &server);
+// When the token ends (seconds since the epoch; 0: not known), and
+// whether a certificate made it (then a new one is needed after).
+qint64 expires(const QUrl &server);
+bool withCertificate(const QUrl &server);
 void forget(const QUrl &server);
 
 // What is signed: the challenge, for the server.
@@ -180,6 +184,10 @@ namespace rexoidc {
 // names ("alice@example.com (https://accounts.google.com)").
 QString idToken(const QUrl &server);
 QString signedInAs(const QUrl &server);
+// When the ID token ends (seconds since the epoch; 0: not signed in), and
+// whether a refresh token renews it without the browser.
+qint64 expires(const QUrl &server);
+bool renews(const QUrl &server);
 void forget(const QUrl &server);
 // How the browser is opened: the app sets QDesktopServices::openUrl; by
 // default the address is printed on stderr. False: it couldn't be.
@@ -188,6 +196,30 @@ void setBrowser(std::function<bool(const QUrl &)> open);
 QByteArray codeChallenge(const QByteArray &verifier);
 
 } // namespace rexoidc
+
+/*
+ * Who a connection to a server is, for people: the principal the server
+ * reports (server.whoami), with what this app knows of the sign-in behind
+ * it (when it ends, whether it renews).
+ */
+namespace rexsignin {
+
+struct Identity {
+    QString who;      // "alice@example.com", "april", "anonymous"
+    QString how;      // "OIDC, accounts.google.com"; "SSH key SHA256:…"
+    QString until;    // "until 18:40, renewed by itself"; "" when not known
+    QString details;  // every field, a line each (a tooltip)
+    bool signedIn = false;  // this app holds a sign-in for it (sign out forgets it)
+};
+Identity describe(const QUrl &server, const QJsonObject &principal);
+// Forgets every sign-in this app holds for the server: SSH, OIDC (its
+// refresh token too) and a sign-in command's headers.
+void forget(const QUrl &server);
+bool signedIn(const QUrl &server);
+// "18:40", or "Tue 18:40" when not today, from seconds since the epoch.
+QString when(qint64 secs);
+
+} // namespace rexsignin
 
 /*
  * One OIDC sign-in: renewed with the refresh token if there is one, else in

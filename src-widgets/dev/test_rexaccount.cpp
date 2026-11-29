@@ -145,6 +145,35 @@ int main(int argc, char **argv)
     if (const QString who = rexoidc::signedInAs(server); !who.isEmpty())
         std::printf("     signed in as %s\n", qPrintable(who));
 
+    // Who the server says the connection is, as the Servers menu shows it.
+    {
+        RexControl control;
+        QJsonObject principal;
+        QString error;
+        QEventLoop loop;
+        QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+        control.open(mine);
+        control.request(QStringLiteral("server.whoami"), {}, [&](const QJsonObject &payload, const QJsonObject &e) {
+            principal = payload.value(QLatin1String("principal")).toObject();
+            error = e.value(QLatin1String("message")).toString();
+            loop.quit();
+        });
+        loop.exec();
+        const rexsignin::Identity id = rexsignin::describe(server, principal);
+        std::printf("     whoami: %s · %s%s%s\n", qPrintable(id.who), qPrintable(id.how),
+                    id.until.isEmpty() ? "" : " · ", qPrintable(id.until));
+        check(!principal.isEmpty() && !id.who.isEmpty() && !id.how.isEmpty(), "who the connection is: described", error);
+        const QString kind = principal.value(QLatin1String("kind")).toString();
+        if (!rexoidc::signedInAs(server).isEmpty())
+            check(kind == QLatin1String("oidc") && id.how.startsWith(QLatin1String("OIDC")) && !id.until.isEmpty()
+                      && id.signedIn,
+                  "signed in with OIDC: the provider, and until when", id.how + QLatin1String(" / ") + id.until);
+        else if (!rexssh::token(server).isEmpty())
+            check(kind.startsWith(QLatin1String("ssh")) && id.how.startsWith(QLatin1String("SSH")) && !id.until.isEmpty()
+                      && id.signedIn,
+                  "signed in with SSH: the key or certificate, and until when", id.how + QLatin1String(" / ") + id.until);
+    }
+
     QUrl root = server;
     root.setUserName(QStringLiteral("root"));
     Outcome refused = attempt(root);
@@ -185,6 +214,13 @@ int main(int argc, char **argv)
         check(rexoidc::idToken(server).isEmpty(), "the ID token has expired");
         Outcome again = attempt(server);
         check(again.connected && !rexoidc::idToken(server).isEmpty(), "connects again with a renewed ID token", again.reason);
+    }
+
+    // Signing out forgets every sign-in held for the server.
+    if (rexsignin::signedIn(server)) {
+        rexsignin::forget(server);
+        check(!rexsignin::signedIn(server) && rexssh::token(server).isEmpty() && rexoidc::signedInAs(server).isEmpty(),
+              "signed out: nothing kept for the server");
     }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
