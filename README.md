@@ -124,7 +124,10 @@ macOS and Windows.
   sign-in command, set on its page under **Settings → Servers**: it prints
   the headers that get past the proxy, such as
   `echo "cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)"`
-  (atlantis `docs/identity.md`, Auth proxy). One that signs in with an
+  (atlantis `docs/identity.md`, Auth proxy). With short-lived SSH
+  certificates, a server's **Certificate login** command (`step ssh login`,
+  `tsh login`) gets a new one when the last has expired; without it, the
+  refusal says which certificate expired. One that signs in with an
   identity provider (Google, Entra ID, Okta) opens it in the browser, and
   renews the sign-in by itself (atlantis `docs/identity.md`, OIDC); built
   with QtKeychain, the sign-in is kept in the system keychain (Secret

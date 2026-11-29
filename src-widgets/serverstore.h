@@ -36,6 +36,7 @@ struct SavedServer
     bool reducedColour = false; // Vnc
     bool adaptive = false;      // Vnc
     QString signInCommand;      // Rex: gets through an auth proxy in front of it (rexproxy)
+    QString certLoginCommand;   // Rex: gets a new SSH certificate into ssh-agent (rexcert)
 
     /* What the menu calls it: the name, else the address. */
     QString title() const { return name.isEmpty() ? address : name; }

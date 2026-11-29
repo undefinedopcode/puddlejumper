@@ -88,6 +88,37 @@ bool parseHeaders(const QByteArray &output, Headers *headers, QString *error);
 } // namespace rexproxy
 
 /*
+ * Getting a new SSH certificate when the old one has expired: a server that
+ * takes certificates (its challenge says "certificates": true) refusing
+ * every key in the agent. The saved server's certificate login command
+ * (else $PUDDLEJUMPER_CERT_LOGIN_COMMAND), run by the shell with
+ * ATLANTIS_SERVER set, puts a new one in the agent (step ssh login, tsh
+ * login); the keys are tried again, once. Without one, the refusal says
+ * what the certificates in ~/.ssh show (expired at ..., not in the agent).
+ */
+namespace rexcert {
+
+QString command(const QUrl &server);
+// The saved servers' commands, by address as saved.
+void setCommands(const QHash<QString, QString> &byAddress);
+
+// A certificate in ~/.ssh (NAME-cert.pub).
+struct DiskCert {
+    QString path;
+    QString keyId;
+    qint64 validBefore = 0;  // seconds since the epoch; 0: forever
+    QByteArray blob;
+};
+QList<DiskCert> diskCertificates(const QString &home);
+// A certificate's key ID and end, from its blob; false if it isn't one.
+bool parseCertificate(const QByteArray &blob, DiskCert *out);
+// Why no certificate got in, and how to get one: from those on disk and
+// the agent's keys (blobs). `setting` names where the command is set.
+QString hint(QList<DiskCert> certs, const QList<QByteArray> &agentBlobs, qint64 now, const QString &setting);
+
+} // namespace rexcert
+
+/*
  * Runs a server's sign-in command (rexproxy), and keeps what it printed.
  */
 class RexProxySignIn : public QObject
@@ -104,7 +135,6 @@ signals:
 
 private:
     QUrl m_server;
-    QProcess *m_process = nullptr;
 };
 
 /*
@@ -156,6 +186,9 @@ signals:
 
 private:
     void tryKey();
+    // No key got in: a new certificate, if the server takes them and a
+    // command gets one, else the reason (with what ~/.ssh shows).
+    void refused(const QString &reason);
     void post(const QString &path, const QByteArray &body,
               std::function<void(int status, const QByteArray &reply, const QString &error)> done);
     void fail(const QString &reason);
@@ -167,6 +200,9 @@ private:
     QList<SshAgent::Identity> m_keys;
     int m_next = 0;
     QStringList m_refusals;  // why each key tried was refused
+    QList<QByteArray> m_blobs;  // the agent's keys, all of them
+    bool m_certsKnown = false, m_takesCerts = false;  // the challenge's "certificates"
+    bool m_ranCertLogin = false;
 };
 
 /*

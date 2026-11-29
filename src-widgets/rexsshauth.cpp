@@ -9,6 +9,9 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QCoreApplication>
+#include <QFile>
+#include <QDir>
 #include <QLocale>
 #include <QHash>
 #include <QJsonArray>
@@ -30,6 +33,8 @@
 #include <QtEndian>
 
 #include <cstdio>
+#include <limits>
+#include <algorithm>
 
 #ifdef PUDDLEJUMPER_KEYCHAIN
 #include <qt6keychain/keychain.h>
@@ -56,6 +61,29 @@ QByteArray u32(quint32 v)
 QByteArray sshString(const QByteArray &s)
 {
     return u32(quint32(s.size())) + s;
+}
+
+// Runs a command for a sign-in (below).
+void runCommand(const QString &command, const QUrl &server, int timeoutMs, const QString &what, QObject *context,
+                std::function<void(const QByteArray &out, const QString &error)> done);
+
+// Reads a big-endian integer at *pos; false if it isn't all there.
+bool readU32(const QByteArray &b, int *pos, quint32 *out)
+{
+    if (*pos + 4 > b.size())
+        return false;
+    *out = qFromBigEndian<quint32>(b.constData() + *pos);
+    *pos += 4;
+    return true;
+}
+
+bool readU64(const QByteArray &b, int *pos, quint64 *out)
+{
+    if (*pos + 8 > b.size())
+        return false;
+    *out = qFromBigEndian<quint64>(b.constData() + *pos);
+    *pos += 8;
+    return true;
 }
 
 // Reads an SSH string at *pos; false if there isn't one.
@@ -274,14 +302,50 @@ void RexSshSignIn::start()
     m_agent->list([this](const QList<SshAgent::Identity> &keys, const QString &error) {
         if (!error.isEmpty())
             return fail(error);
+        m_blobs.clear();
+        for (const SshAgent::Identity &k : keys)
+            m_blobs << k.blob;
         if (keys.isEmpty())
-            return fail(tr("ssh-agent has no keys (add one with ssh-add)"));
+            return refused(tr("ssh-agent has no keys (add one with ssh-add)"));
         // Certificates first: a key's certificate says more than the key.
         QList<SshAgent::Identity> certs, plain;
         for (const SshAgent::Identity &k : keys)
             (rexssh::keyType(k.blob).endsWith("-cert-v01@openssh.com") ? certs : plain).append(k);
         m_keys = (certs + plain).mid(0, kMaxKeys);
         tryKey();
+    });
+}
+
+void RexSshSignIn::refused(const QString &reason)
+{
+    if (!m_certsKnown) {  // no key was tried: ask whether certificates would do
+        post(QStringLiteral("/api/auth/ssh/challenge"), {}, [this, reason](int status, const QByteArray &reply, const QString &) {
+            m_certsKnown = true;
+            m_takesCerts = status == 200 && QJsonDocument::fromJson(reply).object().value(QLatin1String("certificates")).toBool();
+            refused(reason);
+        });
+        return;
+    }
+    if (!m_takesCerts)
+        return fail(reason);
+    const QString command = rexcert::command(m_server);
+    if (command.isEmpty() || m_ranCertLogin) {
+        const QString setting = tr("the server's Certificate login command (Settings \u203a Servers)");
+        const QString why = reason + QLatin1String("; ")
+            + rexcert::hint(rexcert::diskCertificates(QDir::homePath()), m_blobs, QDateTime::currentSecsSinceEpoch(), setting);
+        return fail(m_ranCertLogin ? tr("%1 (after the certificate login command)").arg(reason) : why);
+    }
+    // A new certificate, then the agent's keys again.
+    m_ranCertLogin = true;
+    qInfo("no SSH key may sign in to %s: running its certificate login command", qPrintable(m_server.toString()));
+    runCommand(command, m_server, 5 * 60 * 1000, tr("certificate login command"), this,
+               [this, reason](const QByteArray &, const QString &error) {
+        if (!error.isEmpty())
+            return fail(tr("%1; %2").arg(reason, error));
+        m_keys.clear();
+        m_next = 0;
+        m_refusals.clear();
+        start();
     });
 }
 
@@ -299,7 +363,7 @@ static QString refusalOf(const QByteArray &reply)
 void RexSshSignIn::tryKey()
 {
     if (m_next >= m_keys.size())
-        return fail(tr("none of ssh-agent's keys may sign in: %1").arg(m_refusals.join(QLatin1String("; "))));
+        return refused(tr("none of ssh-agent's keys may sign in: %1").arg(m_refusals.join(QLatin1String("; "))));
     const SshAgent::Identity key = m_keys.at(m_next++);
     post(QStringLiteral("/api/auth/ssh/challenge"), {}, [this, key](int status, const QByteArray &reply, const QString &error) {
         const QJsonObject ch = QJsonDocument::fromJson(reply).object();
@@ -307,6 +371,8 @@ void RexSshSignIn::tryKey()
             const QString why = refusalOf(reply);
             return fail(why.isEmpty() ? error : why);
         }
+        m_certsKnown = true;
+        m_takesCerts = ch.value(QLatin1String("certificates")).toBool();
         if (ch.value(QLatin1String("version")).toInt() != kVersion
             || ch.value(QLatin1String("namespace")).toString().toUtf8() != kNamespace)
             return fail(tr("the server signs in another way (version %1)").arg(ch.value(QLatin1String("version")).toInt()));
@@ -483,6 +549,185 @@ bool parseHeaders(const QByteArray &output, Headers *headers, QString *error)
 
 } // namespace rexproxy
 
+namespace {
+
+// Runs a command by the shell (cmd.exe on Windows) with ATLANTIS_SERVER set
+// to the server's address; done(stdout, "") or done({}, why it failed).
+void runCommand(const QString &command, const QUrl &server, int timeoutMs, const QString &what, QObject *context,
+                std::function<void(const QByteArray &out, const QString &error)> done)
+{
+    auto *process = new QProcess(context);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    QUrl base = server;
+    base.setPath(QString());
+    base.setQuery(QString());
+    base.setFragment(QString());
+    base.setUserInfo(QString());
+    if (base.scheme() == QLatin1String("wss"))
+        base.setScheme(QStringLiteral("https"));
+    else if (base.scheme() == QLatin1String("ws"))
+        base.setScheme(QStringLiteral("http"));
+    env.insert(QStringLiteral("ATLANTIS_SERVER"), base.toString());
+    process->setProcessEnvironment(env);
+#ifdef Q_OS_WIN
+    process->setProgram(QStringLiteral("cmd.exe"));
+    process->setNativeArguments(QStringLiteral("/d /s /c \"") + command + QLatin1Char('"'));
+#else
+    process->setProgram(QStringLiteral("/bin/sh"));
+    process->setArguments({QStringLiteral("-c"), command});
+#endif
+    auto *timer = new QTimer(process);
+    timer->setSingleShot(true);
+    auto finish = [process, done](const QByteArray &out, const QString &error) {
+        process->disconnect();
+        done(out, error);
+        process->deleteLater();
+    };
+    QObject::connect(timer, &QTimer::timeout, process, [process, finish, what, timeoutMs]() {
+        process->kill();
+        finish({}, QCoreApplication::translate("RexSignIn", "the %1 took longer than %2 minutes")
+                       .arg(what).arg(timeoutMs / 60000));
+    });
+    QObject::connect(process, &QProcess::errorOccurred, process, [process, timer, finish, what](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        timer->stop();
+        finish({}, QCoreApplication::translate("RexSignIn", "the %1 didn't start: %2").arg(what, process->errorString()));
+    });
+    QObject::connect(process, &QProcess::finished, process, [process, timer, finish, what](int code, QProcess::ExitStatus status) {
+        timer->stop();
+        const QByteArray out = process->readAllStandardOutput();
+        if (status != QProcess::NormalExit || code != 0) {
+            QString err = QString::fromUtf8(process->readAllStandardError()).trimmed();
+            err = err.section(QLatin1Char('\n'), -1);
+            finish({}, err.isEmpty() ? QCoreApplication::translate("RexSignIn", "the %1 failed (exit status %2)").arg(what).arg(code)
+                                     : QCoreApplication::translate("RexSignIn", "the %1 failed: %2").arg(what, err));
+            return;
+        }
+        finish(out, {});
+    });
+    timer->start(timeoutMs);
+    process->start();
+    process->closeWriteChannel();
+}
+
+QHash<QString, QString> &certCommands()
+{
+    static QHash<QString, QString> h;  // by signInKey
+    return h;
+}
+
+} // namespace
+
+namespace rexcert {
+
+QString command(const QUrl &server)
+{
+    const QString saved = certCommands().value(signInKey(server));
+    return saved.isEmpty() ? qEnvironmentVariable("PUDDLEJUMPER_CERT_LOGIN_COMMAND") : saved;
+}
+
+void setCommands(const QHash<QString, QString> &byAddress)
+{
+    QHash<QString, QString> commands;
+    for (auto it = byAddress.begin(); it != byAddress.end(); ++it)
+        if (!it.value().trimmed().isEmpty())
+            commands.insert(signInKey(serverUrl(it.key())), it.value().trimmed());
+    certCommands() = commands;
+}
+
+bool parseCertificate(const QByteArray &blob, DiskCert *out)
+{
+    int pos = 0;
+    QByteArray type, skip;
+    if (!readString(blob, &pos, &type) || !type.endsWith("-cert-v01@openssh.com") || !readString(blob, &pos, &skip))
+        return false;  // the type, then the nonce
+    // The key's own fields, by type.
+    int fields = 0;
+    if (type.startsWith("ssh-ed25519-"))
+        fields = 1;
+    else if (type.startsWith("sk-ssh-ed25519@") || type.startsWith("sk-ssh-ed25519-"))
+        fields = 2;
+    else if (type.startsWith("ecdsa-sha2-") || type.startsWith("ssh-rsa-"))
+        fields = 2;
+    else if (type.startsWith("sk-ecdsa-sha2-"))
+        fields = 3;
+    else if (type.startsWith("ssh-dss-"))
+        fields = 4;
+    else
+        return false;
+    for (int i = 0; i < fields; ++i)
+        if (!readString(blob, &pos, &skip))
+            return false;
+    quint64 serial = 0, after = 0, before = 0;
+    quint32 certType = 0;
+    QByteArray keyId, principals;
+    if (!readU64(blob, &pos, &serial) || !readU32(blob, &pos, &certType) || !readString(blob, &pos, &keyId)
+        || !readString(blob, &pos, &principals) || !readU64(blob, &pos, &after) || !readU64(blob, &pos, &before))
+        return false;
+    if (certType != 1)
+        return false;  // a host certificate
+    out->keyId = QString::fromUtf8(keyId);
+    out->validBefore = before == ~quint64(0) ? 0 : qint64(before);
+    out->blob = blob;
+    return true;
+}
+
+QList<DiskCert> diskCertificates(const QString &home)
+{
+    QList<DiskCert> out;
+    if (home.isEmpty())
+        return out;
+    const QDir dir(home + QStringLiteral("/.ssh"));
+    for (const QString &name : dir.entryList({QStringLiteral("*-cert.pub")}, QDir::Files)) {
+        QFile f(dir.filePath(name));
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QList<QByteArray> parts = f.read(64 * 1024).simplified().split(' ');
+        DiskCert c;
+        if (parts.size() >= 2 && parseCertificate(QByteArray::fromBase64(parts.at(1)), &c)) {
+            c.path = dir.filePath(name);
+            out << c;
+        }
+    }
+    return out;
+}
+
+QString hint(QList<DiskCert> certs, const QList<QByteArray> &agentBlobs, qint64 now, const QString &setting)
+{
+    QString what = QCoreApplication::translate("RexSignIn", "this server takes SSH certificates, and ssh-agent holds none it accepts");
+    // The newest first: the one that matters.
+    std::sort(certs.begin(), certs.end(), [](const DiskCert &a, const DiskCert &b) {
+        const qint64 ea = a.validBefore ? a.validBefore : std::numeric_limits<qint64>::max();
+        const qint64 eb = b.validBefore ? b.validBefore : std::numeric_limits<qint64>::max();
+        return ea > eb;
+    });
+    const QString home = QDir::homePath();
+    for (const DiskCert &c : std::as_const(certs)) {
+        QString name = c.path;
+        if (!home.isEmpty() && name.startsWith(home + QLatin1Char('/')))
+            name = QLatin1Char('~') + name.mid(home.size());
+        if (c.validBefore && now >= c.validBefore) {
+            what += QCoreApplication::translate("RexSignIn", "; %1 (\"%2\") expired %3")
+                        .arg(name, c.keyId, QDateTime::fromSecsSinceEpoch(c.validBefore).date() == QDate::currentDate()
+                                                ? QCoreApplication::translate("RexSignIn", "at %1").arg(rexsignin::when(c.validBefore))
+                                                : QCoreApplication::translate("RexSignIn", "on %1").arg(rexsignin::when(c.validBefore)));
+            break;
+        }
+        if (!agentBlobs.contains(c.blob)) {
+            QString key = name;
+            key.chop(int(qstrlen("-cert.pub")));
+            what += QCoreApplication::translate("RexSignIn", "; %1 (\"%2\") is valid but not in ssh-agent (ssh-add %3)")
+                        .arg(name, c.keyId, key);
+            break;
+        }
+    }
+    return what + QCoreApplication::translate("RexSignIn", ": get a new one from your CA (step ssh login, tsh login), or set %1 to the command that does")
+                      .arg(setting);
+}
+
+} // namespace rexcert
+
 RexProxySignIn::RexProxySignIn(const QUrl &server, QObject *parent)
     : QObject(parent)
     , m_server(server)
@@ -491,48 +736,11 @@ RexProxySignIn::RexProxySignIn(const QUrl &server, QObject *parent)
 
 void RexProxySignIn::start()
 {
-    const QString command = rexproxy::command(m_server);
-    m_process = new QProcess(this);
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    QUrl base = m_server;
-    base.setPath(QString());
-    base.setQuery(QString());
-    base.setFragment(QString());
-    base.setUserInfo(QString());
-    env.insert(QStringLiteral("ATLANTIS_SERVER"), base.toString());
-    m_process->setProcessEnvironment(env);
-#ifdef Q_OS_WIN
-    m_process->setProgram(QStringLiteral("cmd.exe"));
-    m_process->setNativeArguments(QStringLiteral("/d /s /c \"") + command + QLatin1Char('"'));
-#else
-    m_process->setProgram(QStringLiteral("/bin/sh"));
-    m_process->setArguments({QStringLiteral("-c"), command});
-#endif
     // Time for a sign-in in the browser.
-    auto *timer = new QTimer(this);
-    timer->setSingleShot(true);
-    connect(timer, &QTimer::timeout, this, [this]() {
-        m_process->disconnect(this);
-        m_process->kill();
-        emit failed(tr("the sign-in command took longer than two minutes"));
-        deleteLater();
-    });
-    connect(m_process, &QProcess::errorOccurred, this, [this, timer](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart)
-            return;
-        timer->stop();
-        m_process->disconnect(this);
-        emit failed(tr("the sign-in command didn't start: %1").arg(m_process->errorString()));
-        deleteLater();
-    });
-    connect(m_process, &QProcess::finished, this, [this, timer](int code, QProcess::ExitStatus status) {
-        timer->stop();
-        const QByteArray out = m_process->readAllStandardOutput();
-        if (status != QProcess::NormalExit || code != 0) {
-            QString err = QString::fromUtf8(m_process->readAllStandardError()).trimmed();
-            err = err.section(QLatin1Char('\n'), -1);
-            emit failed(err.isEmpty() ? tr("the sign-in command failed (exit status %1)").arg(code)
-                                      : tr("the sign-in command failed: %1").arg(err));
+    runCommand(rexproxy::command(m_server), m_server, 120000, tr("sign-in command"), this,
+               [this](const QByteArray &out, const QString &error) {
+        if (!error.isEmpty()) {
+            emit failed(error);
         } else {
             rexproxy::Headers headers;
             QString why;
@@ -545,9 +753,6 @@ void RexProxySignIn::start()
         }
         deleteLater();
     });
-    timer->start(120000);
-    m_process->start();
-    m_process->closeWriteChannel();
 }
 
 // ---- OIDC sign-in. ----------------------------------------------------------

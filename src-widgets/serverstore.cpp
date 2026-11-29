@@ -98,6 +98,7 @@ void ServerStore::load()
         s.reducedColour = o.value(QLatin1String("reducedColour")).toBool();
         s.adaptive = o.value(QLatin1String("adaptive")).toBool();
         s.signInCommand = o.value(QLatin1String("signInCommand")).toString();
+        s.certLoginCommand = o.value(QLatin1String("certLoginCommand")).toString();
         m_servers << s;
     }
 }
@@ -120,6 +121,8 @@ void ServerStore::write()
             o.insert(QStringLiteral("adaptive"), true);
         if (!s.signInCommand.isEmpty())
             o.insert(QStringLiteral("signInCommand"), s.signInCommand);
+        if (!s.certLoginCommand.isEmpty())
+            o.insert(QStringLiteral("certLoginCommand"), s.certLoginCommand);
         list.append(o);
     }
     QSettings().setValue(QLatin1String(kKey), QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact)));

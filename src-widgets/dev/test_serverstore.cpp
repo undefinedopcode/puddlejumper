@@ -45,6 +45,7 @@ int main(int argc, char *argv[])
         rex.name = QStringLiteral("home");
         rex.address = QStringLiteral("127.0.0.1:51433");
         rex.signInCommand = QStringLiteral("echo token");
+        rex.certLoginCommand = QStringLiteral("step ssh login me");
         const QString rexId = store.save(rex);
         SavedServer tmux;
         tmux.kind = SavedServer::Tmux;
@@ -85,7 +86,8 @@ int main(int argc, char *argv[])
         check(list.size() == 3, QStringLiteral("three read back"));
         if (list.size() == 3) {
             check(list.at(0).kind == SavedServer::Rex && list.at(0).name == QLatin1String("home server")
-                      && list.at(0).signInCommand == QLatin1String("echo token"),
+                      && list.at(0).signInCommand == QLatin1String("echo token")
+                      && list.at(0).certLoginCommand == QLatin1String("step ssh login me"),
                   QStringLiteral("rex back"));
             check(list.at(1).kind == SavedServer::Vnc && list.at(1).user == QLatin1String("someone")
                       && list.at(1).reducedColour && list.at(1).adaptive,

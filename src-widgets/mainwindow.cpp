@@ -782,6 +782,11 @@ void MainWindow::buildMenus()
             if (s.kind == SavedServer::Rex && !s.signInCommand.isEmpty())
                 commands.insert(s.address, s.signInCommand);
         rexproxy::setCommands(commands);
+        QHash<QString, QString> certLogins;
+        for (const SavedServer &s : m_servers.servers())
+            if (s.kind == SavedServer::Rex && !s.certLoginCommand.isEmpty())
+                certLogins.insert(s.address, s.certLoginCommand);
+        rexcert::setCommands(certLogins);
         // A server taken out: its sign-in kept in the keychain goes too.
         QStringList rex;
         for (const SavedServer &s : m_servers.servers())

@@ -1452,6 +1452,14 @@ QWidget *SettingsDialog::buildServersPage()
                                   "one \u201cName: value\u201d per line, or a bearer token. For Cloudflare Access:\n\n"
                                   "echo \"cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)\""));
     m_serverForm->addRow(tr("Sign-in command"), m_serverSignIn);
+    m_serverCertLogin = new QLineEdit(m_serverFormBox);
+    m_serverCertLogin->setPlaceholderText(tr("Only with short-lived SSH certificates"));
+    m_serverCertLogin->setToolTip(tr("A command that gets a new SSH certificate into ssh-agent, run when the server "
+                                     "takes certificates and none of the agent's keys gets in (the last one expired, "
+                                     "say). Run by the shell with ATLANTIS_SERVER set to the server's address; the "
+                                     "keys are tried again after it. For example:\n\n"
+                                     "step ssh login \"$USER\" --provisioner corp\ntsh login --proxy=teleport.example.com"));
+    m_serverForm->addRow(tr("Certificate login"), m_serverCertLogin);
 
     right->addWidget(m_serverFormBox);
     // In the form's place while no server is chosen (or there are none).
@@ -1508,7 +1516,7 @@ QWidget *SettingsDialog::buildServersPage()
         updateServerFields();
         commitServerForm();
     });
-    for (QLineEdit *e : {m_serverName, m_serverAddress, m_serverSession, m_serverUser, m_serverSignIn})
+    for (QLineEdit *e : {m_serverName, m_serverAddress, m_serverSession, m_serverUser, m_serverSignIn, m_serverCertLogin})
         connect(e, &QLineEdit::editingFinished, this, &SettingsDialog::commitServerForm);
     for (QCheckBox *c : {m_serverReducedColour, m_serverAdaptive})
         connect(c, &QCheckBox::toggled, this, &SettingsDialog::commitServerForm);
@@ -1563,6 +1571,7 @@ void SettingsDialog::loadServerIntoForm(const QString &id)
     m_serverReducedColour->setChecked(s.reducedColour);
     m_serverAdaptive->setChecked(s.adaptive);
     m_serverSignIn->setText(s.signInCommand);
+    m_serverCertLogin->setText(s.certLoginCommand);
     updateServerFields();
     m_loadingServer = false;
 }
@@ -1576,6 +1585,7 @@ void SettingsDialog::updateServerFields()
     m_serverForm->setRowVisible(m_serverReducedColour, kind == SavedServer::Vnc);
     m_serverForm->setRowVisible(m_serverAdaptive, kind == SavedServer::Vnc);
     m_serverForm->setRowVisible(m_serverSignIn, kind == SavedServer::Rex);
+    m_serverForm->setRowVisible(m_serverCertLogin, kind == SavedServer::Rex);
     switch (kind) {
     case SavedServer::Rex:
         m_serverAddress->setPlaceholderText(QStringLiteral("http://127.0.0.1:51433"));
@@ -1621,6 +1631,7 @@ void SettingsDialog::commitServerForm()
     s.reducedColour = s.kind == SavedServer::Vnc && m_serverReducedColour->isChecked();
     s.adaptive = s.kind == SavedServer::Vnc && m_serverAdaptive->isChecked();
     s.signInCommand = s.kind == SavedServer::Rex ? m_serverSignIn->text().trimmed() : QString();
+    s.certLoginCommand = s.kind == SavedServer::Rex ? m_serverCertLogin->text().trimmed() : QString();
     m_servers->save(s);
     item->setText(s.title());
     item->setIcon(serverIcon(s.kind));
