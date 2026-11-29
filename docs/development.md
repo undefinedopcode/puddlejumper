@@ -133,20 +133,22 @@ cmake --build build --target puddlejumper-qml
 It requires the separate QMLTermWidget QML module and is not installed. The two
 builds share the same config file, so settings carry across.
 
-## Why not Windows
+## Windows
 
-Both QMLTermWidget and its upstream [lxqt/qtermwidget](https://github.com/lxqt/qtermwidget)
-are **POSIX-pty only**. Their terminal session is built on a vendored KDE KPty,
-which calls `openpty()`, `posix_openpt()` and `termios` directly. There is no
-ConPTY or winpty code path in either project, so the emulator cannot attach to
-a Windows pseudo-console.
+`packaging/windows/build-app.sh`, run in an [MSYS2](https://www.msys2.org)
+UCRT64 shell, installs what it needs with pacman (the compiler, CMake,
+Ninja, Qt 6, yaml-cpp and zlib) and builds `dist/PuddleJumper`, a folder
+with `PuddleJumper.exe` and every DLL it needs, and a zip of it. It needs
+Windows 10 1809 or later, as Qt 6 and the pseudoconsole do.
 
-Supporting Windows means supplying a different session backend behind the same
-QML surface: a ConPTY-backed session object exposing the `QMLTermSession` API
-(`shellProgram`, `initialWorkingDirectory`, `startShellProgram()`,
-`sendText()`, the `finished`/`titleChanged` signals, and `history`/`currentDir`).
-`TerminalPane.qml` is the only file that would need to change. That is real
-work, and it is not implemented here.
+The vendored qtermwidget has a Pty for Windows (`lib/Pty_win.cpp`) on the
+pseudoconsole (ConPTY) API, in place of the Unix one and the KPty classes
+under it. The emulation's characters are `char32_t` rather than `wchar_t`,
+which is 16 bits wide on Windows, and Windows has its own character widths,
+having no `wcwidth()`. Workspace commands run in PowerShell, and the
+"New Tab with Profile" menu lists the installed WSL distributions; where
+Windows has no tmux on the path, the tmux menu uses WSL's. Web tabs are left
+out: Qt WebEngine is built with MSVC only, and this build is MinGW.
 
 ## Implementation notes
 

@@ -1,6 +1,7 @@
 # PuddleJumper
 
-A terminal for Linux and macOS that keeps all your sessions in one window:
+A terminal for Linux, macOS and Windows that keeps all your sessions in one
+window:
 local shells, tmux sessions, [Rex](https://superlogical.com) and
 [atlantis](https://github.com/undefinedopcode/atlantis) sessions on other
 machines, and VNC, RDP and web tabs beside them.
@@ -20,6 +21,8 @@ machines, and VNC, RDP and web tabs beside them.
   window. Close PuddleJumper, or lose the connection, and they're attached
   again next time, from here or any other Rex client.
 - **Remote desktops and the web** in tabs: VNC, RDP and web pages.
+- **On Windows**, shells run in a pseudoconsole, and WSL distributions are
+  new-tab entries (tmux works through WSL too).
 - **Colour schemes** that follow your desktop's light and dark mode, a
   scheme editor, imports from Ghostty and Konsole themes, and minimum
   contrast.
@@ -78,6 +81,13 @@ or take one from a run of the macOS workflow (Actions → the run →
 Artifacts). The app is signed ad hoc, not notarised: the first time,
 Control-click it and choose Open.
 
+### Windows
+
+There's no download yet. In an [MSYS2](https://www.msys2.org) UCRT64 shell,
+`packaging/windows/build-app.sh` installs what it needs and builds a
+self-contained folder and a zip of it. It needs Windows 10 1809 or later.
+The Windows build has no web tabs (Qt WebEngine isn't built for MinGW).
+
 ### From source
 
 Qt 6.5 or later (with Qt SVG; Qt WebEngine for web tabs), CMake 3.21,
@@ -90,7 +100,7 @@ cmake --install build --prefix ~/.local
 ```
 
 [docs/development.md](docs/development.md) has the details, and building on
-macOS.
+macOS and Windows.
 
 ## Getting started
 
@@ -135,7 +145,7 @@ quits micro, not PuddleJumper.
 | Linux (X11 and Wayland) | tested; packages for Arch, Ubuntu 26.04 and Fedora |
 | macOS | tested (macOS 14); built for Apple silicon and Intel |
 | FreeBSD and the other BSDs | expected to work |
-| Windows | no: the terminal engine needs a POSIX pty ([why](docs/development.md#why-not-windows)) |
+| Windows 10 1809 and later | works, built with `packaging/windows/build-app.sh`; no web tabs |
 
 ## Documentation
 
