@@ -439,6 +439,7 @@ void RexSession::attach()
                            requestBlocks();
                            sendScripts();  // then the keymap
                            fetchPrincipal();
+                           emit connectionChanged();
                        });
 }
 
@@ -2045,6 +2046,7 @@ void RexSession::goOffline(const QString &reason)
     m_offline = true;
     m_attached = false;
     m_offlineReason = reason;
+    emit connectionChanged();
     m_attempt = 0;
     m_connecting = false;
     m_viewTimer->stop();
@@ -2085,6 +2087,13 @@ void RexSession::scheduleReconnect()
 {
     if (m_finished || !m_offline)
         return;
+    if (m_signedOut) {   // waits for Sign In
+        m_retryAt = 0;
+        m_retryTimer->stop();
+        m_tickTimer->stop();
+        showOffline();
+        return;
+    }
     if (m_attempt >= kRetries) {   // given up: Reconnect starts again
         m_retryAt = 0;
         m_tickTimer->stop();
@@ -2122,6 +2131,7 @@ void RexSession::fetchPrincipal()
             return;
         // A server without it: nothing shown.
         self->m_principal = error.isEmpty() ? payload.value(QLatin1String("principal")).toObject() : QJsonObject();
+        emit self->connectionChanged();
     });
 }
 
@@ -2132,15 +2142,16 @@ void RexSession::signOut()
     qCInfo(lcRex) << "signing out of" << m_server;
     rexsignin::forget(m_server);
     m_principal = {};
+    m_signedOut = true;
     m_control->close();
     goOffline(tr("signed out"));
-    tryReconnect();
 }
 
 void RexSession::reconnectNow()
 {
     if (!m_offline)
         return;
+    m_signedOut = false;   // Sign In: connects, and signs in afresh
     if (m_attempt >= kRetries)
         m_attempt = 0;   // a new round
     tryReconnect();
@@ -2150,12 +2161,16 @@ void RexSession::showOffline()
 {
     if (!m_offline)
         return;
-    const QString title = tr("Not connected to %1").arg(rexaddress::displayName(m_server));
+    QString title = tr("Not connected to %1").arg(rexaddress::displayName(m_server));
     QString reason = m_offlineReason;
     if (!reason.isEmpty())
         reason[0] = reason.at(0).toUpper();
     QString detail, button = tr("Reconnect Now");
-    if (m_connecting) {
+    if (m_signedOut && !m_connecting) {
+        title = tr("Signed out of %1").arg(rexaddress::displayName(m_server));
+        detail = tr("The session is kept on the server while it runs. Sign in to connect again.");
+        button = tr("Sign In");
+    } else if (m_connecting) {
         detail = tr("%1. Reconnecting (try %2 of %3)…").arg(reason).arg(m_attempt).arg(kRetries);
     } else if (m_retryAt > 0) {
         const qint64 left = qMax<qint64>(1, (m_retryAt - QDateTime::currentMSecsSinceEpoch() + 999) / 1000);

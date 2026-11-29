@@ -13,7 +13,7 @@ URL:            https://github.com/undefinedopcode/puddlejumper
 
 BuildRequires:  cmake ninja-build gcc-c++ git-core pkgconf
 BuildRequires:  qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebsockets-devel qt6-qtwebengine-devel
-BuildRequires:  yaml-cpp-devel zlib-devel
+BuildRequires:  yaml-cpp-devel zlib-devel qtkeychain-qt6-devel
 BuildRequires:  pkgconfig(freerdp3) pkgconfig(freerdp-client3) pkgconfig(winpr3)
 # The libraries it links are found by rpm itself.
 Requires:       hicolor-icon-theme

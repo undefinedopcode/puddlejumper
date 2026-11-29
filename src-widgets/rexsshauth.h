@@ -194,6 +194,16 @@ void forget(const QUrl &server);
 void setBrowser(std::function<bool(const QUrl &)> open);
 // PKCE's S256 challenge for a verifier (RFC 7636).
 QByteArray codeChallenge(const QByteArray &verifier);
+// Whether refresh tokens are kept in the system keychain (built with
+// QtKeychain), so a sign-in survives the app quitting. Without it, or with
+// no keychain to reach, they are kept in memory only, never in a file.
+bool keychain();
+// Keychain writes and deletes still under way (a program quitting at once
+// waits for them).
+int keychainPending();
+// The servers saved in the app, by address: a refresh token kept for one
+// taken out is deleted.
+void setSavedServers(const QStringList &addresses);
 
 } // namespace rexoidc
 
@@ -240,6 +250,7 @@ signals:
 private:
     void discover(const QJsonObject &issuer);
     void browse();
+    void refresh(const QString &refreshToken);
     void onCallback();
     void exchange(const QList<QPair<QString, QString>> &form);
     void get(const QUrl &url, bool server, std::function<void(int, const QByteArray &, const QString &)> done);
@@ -253,4 +264,6 @@ private:
     QByteArray m_verifier, m_state;
     QString m_redirect;
     bool m_done = false;
+    bool m_fromKeychain = false;  // renewing with the keychain's refresh token
+    QString m_refreshToken;       // the one being renewed with
 };

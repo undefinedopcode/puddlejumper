@@ -20,6 +20,7 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrlQuery>
@@ -29,6 +30,10 @@
 #include <QtEndian>
 
 #include <cstdio>
+
+#ifdef PUDDLEJUMPER_KEYCHAIN
+#include <qt6keychain/keychain.h>
+#endif
 
 namespace {
 
@@ -549,6 +554,81 @@ void RexProxySignIn::start()
 
 namespace {
 
+// The refresh tokens kept in the keychain: service "PuddleJumper", key
+// "oidc host:port", the secret {"issuer", "refresh_token"} as JSON.
+const QString kKeychainService = QStringLiteral("PuddleJumper");
+int pendingJobs = 0;
+
+QString keychainKey(const QUrl &server)
+{
+    return QStringLiteral("oidc ") + signInKey(server);
+}
+
+void keychainWrite(const QUrl &server, const QString &issuer, const QString &refreshToken)
+{
+#ifdef PUDDLEJUMPER_KEYCHAIN
+    auto *job = new QKeychain::WritePasswordJob(kKeychainService);
+    job->setAutoDelete(true);
+    job->setInsecureFallback(false);  // the keychain, or nowhere
+    job->setKey(keychainKey(server));
+    job->setTextData(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("issuer"), issuer},
+                                                                 {QStringLiteral("refresh_token"), refreshToken}})
+                                           .toJson(QJsonDocument::Compact)));
+    const QString key = job->key();
+    ++pendingJobs;
+    QObject::connect(job, &QKeychain::Job::finished, job, [key](QKeychain::Job *j) {
+        --pendingJobs;
+        if (j->error() != QKeychain::NoError)
+            qInfo("sign-in for %s kept in memory only: the keychain said: %s", qPrintable(key), qPrintable(j->errorString()));
+    });
+    job->start();
+#else
+    Q_UNUSED(server) Q_UNUSED(issuer) Q_UNUSED(refreshToken)
+#endif
+}
+
+void keychainDelete(const QUrl &server)
+{
+#ifdef PUDDLEJUMPER_KEYCHAIN
+    auto *job = new QKeychain::DeletePasswordJob(kKeychainService);
+    job->setAutoDelete(true);
+    job->setInsecureFallback(false);
+    job->setKey(keychainKey(server));
+    ++pendingJobs;
+    QObject::connect(job, &QKeychain::Job::finished, job, [](QKeychain::Job *) { --pendingJobs; });
+    job->start();
+#else
+    Q_UNUSED(server)
+#endif
+}
+
+// What the keychain has for a server: done(issuer, refresh token), both ""
+// when nothing (or no keychain).
+void keychainRead(const QUrl &server, QObject *context, std::function<void(const QString &, const QString &)> done)
+{
+#ifdef PUDDLEJUMPER_KEYCHAIN
+    auto *job = new QKeychain::ReadPasswordJob(kKeychainService);
+    job->setAutoDelete(true);
+    job->setInsecureFallback(false);
+    job->setKey(keychainKey(server));
+    QObject::connect(job, &QKeychain::Job::finished, context, [done](QKeychain::Job *j) {
+        const auto *read = static_cast<QKeychain::ReadPasswordJob *>(j);
+        if (read->error() != QKeychain::NoError) {
+            if (read->error() != QKeychain::EntryNotFound)
+                qInfo("no sign-in from the keychain: %s", qPrintable(read->errorString()));
+            done({}, {});
+            return;
+        }
+        const QJsonObject o = QJsonDocument::fromJson(read->textData().toUtf8()).object();
+        done(o.value(QLatin1String("issuer")).toString(), o.value(QLatin1String("refresh_token")).toString());
+    });
+    job->start();
+#else
+    Q_UNUSED(server) Q_UNUSED(context)
+    done({}, {});
+#endif
+}
+
 struct OidcSignIn {
     QString idToken, refreshToken, issuer, who;
     qint64 expires = 0;  // seconds since the epoch
@@ -628,6 +708,43 @@ bool renews(const QUrl &server)
 void forget(const QUrl &server)
 {
     oidcSignIns().remove(signInKey(server));
+    keychainDelete(server);
+}
+
+int keychainPending()
+{
+    return pendingJobs;
+}
+
+bool keychain()
+{
+#ifdef PUDDLEJUMPER_KEYCHAIN
+    return true;
+#else
+    return false;
+#endif
+}
+
+void setSavedServers(const QStringList &addresses)
+{
+    // The first call is the app starting: what was saved then. After, a
+    // server no longer listed has been taken out.
+    static QSet<QString> saved;
+    static bool known = false;
+    QSet<QString> now;
+    for (const QString &a : addresses)
+        now.insert(signInKey(serverUrl(a)));
+    if (known) {
+        for (const QString &key : saved) {
+            if (now.contains(key))
+                continue;
+            const QUrl gone = serverUrl(key);
+            oidcSignIns().remove(key);
+            keychainDelete(gone);
+        }
+    }
+    saved = now;
+    known = true;
 }
 
 void setBrowser(std::function<bool(const QUrl &)> open)
@@ -733,15 +850,31 @@ void RexOidcSignIn::discover(const QJsonObject &issuer)
                                  : tr("%1's OpenID configuration: %2").arg(m_issuer, error));
             return;
         }
-        // Renewed without the browser, if it can be.
+        // Renewed without the browser, if it can be: with the refresh
+        // token from this run, else the one the keychain kept.
         const OidcSignIn old = oidcSignIns().value(signInKey(m_server));
         if (!old.refreshToken.isEmpty() && old.issuer == m_issuer) {
-            exchange({{QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
-                      {QStringLiteral("refresh_token"), old.refreshToken}});
+            refresh(old.refreshToken);
             return;
         }
-        browse();
+        keychainRead(m_server, this, [this](const QString &issuer, const QString &refreshToken) {
+            if (m_done)
+                return;
+            if (!refreshToken.isEmpty() && issuer == m_issuer) {
+                m_fromKeychain = true;
+                refresh(refreshToken);
+                return;
+            }
+            browse();
+        });
     });
+}
+
+void RexOidcSignIn::refresh(const QString &refreshToken)
+{
+    m_refreshToken = refreshToken;
+    exchange({{QStringLiteral("grant_type"), QStringLiteral("refresh_token")},
+              {QStringLiteral("refresh_token"), refreshToken}});
 }
 
 void RexOidcSignIn::browse()
@@ -839,6 +972,7 @@ void RexOidcSignIn::exchange(const QList<QPair<QString, QString>> &form)
         if (status != 200 || id.isEmpty()) {
             if (refreshing) {  // the refresh token is no good now: the browser, then
                 oidcSignIns().remove(signInKey(m_server));
+                keychainDelete(m_server);
                 browse();
                 return;
             }
@@ -850,8 +984,11 @@ void RexOidcSignIn::exchange(const QList<QPair<QString, QString>> &form)
         OidcSignIn in = oidcSignIns().value(signInKey(m_server));
         const QJsonObject claims = jwtClaims(id);
         in.idToken = id;
-        if (const QString r = o.value(QLatin1String("refresh_token")).toString(); !r.isEmpty())
-            in.refreshToken = r;
+        const QString newRefresh = o.value(QLatin1String("refresh_token")).toString();
+        if (!newRefresh.isEmpty())
+            in.refreshToken = newRefresh;
+        else if (in.refreshToken.isEmpty())
+            in.refreshToken = m_refreshToken;  // renewed with the keychain's, which stays good
         in.issuer = m_issuer;
         in.expires = qint64(claims.value(QLatin1String("exp")).toDouble());
         if (in.expires == 0)
@@ -863,6 +1000,10 @@ void RexOidcSignIn::exchange(const QList<QPair<QString, QString>> &form)
             name = claims.value(QLatin1String("sub")).toString();
         in.who = tr("%1 (%2)").arg(name, m_issuer);
         oidcSignIns().insert(signInKey(m_server), in);
+        // Kept for the next run: a new refresh token (some providers send
+        // one with every renewal), or the first.
+        if (!newRefresh.isEmpty())
+            keychainWrite(m_server, m_issuer, newRefresh);
         m_done = true;
         emit signedIn();
         deleteLater();

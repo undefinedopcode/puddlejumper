@@ -931,3 +931,25 @@ if(PUDDLEJUMPER_BUILD_QML)
         PUDDLEJUMPER_QMLTERMWIDGET_IMPORT_DIR="${QMLTERMWIDGET_IMPORT_DIR}"
     )
 endif()
+
+# The system keychain (Secret Service / KWallet, macOS Keychain, Windows
+# Credential Manager), for OIDC refresh tokens, when QtKeychain is there:
+# without it, sign-ins are kept in memory only. Every target that has the
+# sign-in code gets it.
+option(PUDDLEJUMPER_WITH_KEYCHAIN "Keep sign-ins in the system keychain (QtKeychain), if found" ON)
+if(PUDDLEJUMPER_WITH_KEYCHAIN)
+    find_package(Qt6Keychain QUIET)
+endif()
+if(Qt6Keychain_FOUND)
+    message(STATUS "QtKeychain ${Qt6Keychain_VERSION}: sign-ins kept in the system keychain")
+    get_property(_pj_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _pj_targets)
+        get_target_property(_srcs ${_t} SOURCES)
+        if(_srcs AND "src-widgets/rexsshauth.cpp" IN_LIST _srcs)
+            target_link_libraries(${_t} PRIVATE Qt6Keychain::Qt6Keychain)
+            target_compile_definitions(${_t} PRIVATE PUDDLEJUMPER_KEYCHAIN)
+        endif()
+    endforeach()
+else()
+    message(STATUS "QtKeychain not found: sign-ins kept in memory only")
+endif()

@@ -216,12 +216,30 @@ int main(int argc, char **argv)
         check(again.connected && !rexoidc::idToken(server).isEmpty(), "connects again with a renewed ID token", again.reason);
     }
 
-    // Signing out forgets every sign-in held for the server.
-    if (rexsignin::signedIn(server)) {
+    // A saved server taken out: its sign-in goes, the keychain's too.
+    if (qEnvironmentVariableIsSet("TEST_REMOVE_SAVED") && !rexoidc::signedInAs(server).isEmpty()) {
+        const QString address = server.toString(QUrl::RemoveUserInfo);
+        rexoidc::setSavedServers({QStringLiteral("other.example:7297"), address});
+        rexoidc::setSavedServers({QStringLiteral("other.example:7297")});
+        check(rexoidc::signedInAs(server).isEmpty(), "a saved server taken out: its sign-in forgotten");
+    }
+
+    // Signing out forgets every sign-in held for the server (unless asked
+    // to keep it: the next run then finds it in the keychain).
+    if (rexsignin::signedIn(server) && !qEnvironmentVariableIsSet("TEST_KEEP_SIGNIN")) {
         rexsignin::forget(server);
         check(!rexsignin::signedIn(server) && rexssh::token(server).isEmpty() && rexoidc::signedInAs(server).isEmpty(),
               "signed out: nothing kept for the server");
     }
+
+    // What went to the keychain gets there before quitting.
+    for (int i = 0; i < 100 && rexoidc::keychainPending() > 0; ++i) {
+        QEventLoop pause;
+        QTimer::singleShot(50, &pause, &QEventLoop::quit);
+        pause.exec();
+    }
+    if (rexoidc::keychainPending() > 0)
+        std::printf("     (keychain jobs still under way at exit)\n");
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

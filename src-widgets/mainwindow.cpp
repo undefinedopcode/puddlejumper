@@ -476,6 +476,9 @@ void MainWindow::onCurrentTabChanged(int index)
         return;
     m_sidebar->setCurrentIndex(index);
     m_tabStrip->setCurrentIndex(index);
+    // The Servers menu has the current Rex session's items: built now, for
+    // a global menu, which shows what was there before its aboutToShow.
+    rebuildServersMenu();
     if (auto *tab = pageAt(index)) {
         // Keep tmux's current window in step, so another client attaching
         // sees the same one.
@@ -779,6 +782,12 @@ void MainWindow::buildMenus()
             if (s.kind == SavedServer::Rex && !s.signInCommand.isEmpty())
                 commands.insert(s.address, s.signInCommand);
         rexproxy::setCommands(commands);
+        // A server taken out: its sign-in kept in the keychain goes too.
+        QStringList rex;
+        for (const SavedServer &s : m_servers.servers())
+            if (s.kind == SavedServer::Rex)
+                rex << s.address;
+        rexoidc::setSavedServers(rex);
     };
     connect(&m_servers, &ServerStore::changed, this, signInCommands);
     signInCommands();
@@ -1942,6 +1951,8 @@ void MainWindow::connectTmuxHost()
 
 void MainWindow::rebuildServersMenu()
 {
+    if (!m_serversMenu)
+        return;   // tabs come before the menus, while the window is built
     m_serversMenu->clear();
     const QList<SavedServer> servers = m_servers.servers();
     if (servers.isEmpty())
@@ -2030,7 +2041,7 @@ void MainWindow::rebuildServersMenu()
                 if (session)
                     session->signOut();
             });
-            out->setStatusTip(tr("Forget this app's sign-in to %1 and connect again, signing in afresh").arg(host));
+            out->setStatusTip(tr("Forget this app's sign-in to %1 (the keychain's too) and disconnect; Sign In connects again").arg(host));
             out->setToolTip(out->statusTip());
         }
         m_serversMenu->addSeparator();
@@ -2484,6 +2495,10 @@ void MainWindow::openRex(const QUrl &server, const QString &sessionId, const QSt
         session->setRestoring(windows, saved.value(QStringLiteral("label")).toString());
     }
     m_rexSessions << session;
+    connect(session, &RexSession::connectionChanged, this, [this, session]() {
+        if (rexSessionFor(currentTab()) == session)
+            rebuildServersMenu();   // for a global menu, which may not ask again
+    });
     m_rexWorkspace.insert(session, workspaceId.isEmpty() ? m_workspaces.value(m_currentWorkspace).id
                                                          : workspaceId);
     auto shownAny = std::make_shared<bool>(false);

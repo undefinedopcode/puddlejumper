@@ -98,10 +98,12 @@ public:
     /* Who this connection is, as the server says (server.whoami's
      * principal; empty until it answers, or if it can't). */
     QJsonObject principal() const { return m_principal; }
-    /* Forgets this app's sign-ins for the server (SSH, OIDC, a sign-in
-     * command's headers) and connects again: signing in afresh, as whoever
-     * the server and the browser or agent now say. */
+    /* Forgets this app's sign-ins for the server (SSH, OIDC with the
+     * keychain's refresh token, a sign-in command's headers) and leaves the
+     * session offline, not trying again by itself: its overlay's Sign In
+     * connects again, signing in afresh. */
     void signOut();
+    bool isSignedOut() const { return m_signedOut; }
 
     /* Its windows as last seen, saved so that a restore while the server
      * is away can show them (as placeholders) until it is back. */
@@ -250,6 +252,9 @@ signals:
     void ended(const QString &reason);
     /* A (new) keymap arrived. */
     void keymapChanged();
+    // Attached, offline, signed out, or who it is known (server.whoami):
+    // what the Servers menu shows for it.
+    void connectionChanged();
     /* The server (for another client, or an action of its own) asks this
      * client to run one of its actions; answer with replyCall(). `pane` is
      * the block it names, if it is one of this session's. */
@@ -374,6 +379,7 @@ private:
     QString m_sessionId;
     QString m_label;
     QJsonObject m_principal;  // server.whoami
+    bool m_signedOut = false;  // offline because signed out: no retries until asked
     QString m_activeWindow;  // the server's active window
     int m_focusRequests = 0;  // focus_window asked and not yet answered
     bool m_viewApplied = false;  // a view has been: active window changes are followed

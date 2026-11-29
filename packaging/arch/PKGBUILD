@@ -14,7 +14,7 @@ pkgdesc='A terminal for Linux and macOS: local, tmux and Rex sessions, VNC, RDP 
 arch=('x86_64' 'aarch64')
 url='https://github.com/undefinedopcode/puddlejumper'
 license=('GPL-2.0-or-later')
-depends=('qt6-base' 'qt6-svg' 'qt6-websockets' 'qt6-webengine' 'yaml-cpp' 'zlib' 'freerdp' 'hicolor-icon-theme')
+depends=('qt6-base' 'qt6-svg' 'qt6-websockets' 'qt6-webengine' 'yaml-cpp' 'zlib' 'freerdp' 'qtkeychain-qt6' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja' 'git')
 optdepends=('tmux: tmux tabs'
             'atlantis: a local Rex server')

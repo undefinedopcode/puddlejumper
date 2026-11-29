@@ -91,7 +91,8 @@ The Windows build has no web tabs (Qt WebEngine isn't built for MinGW).
 ### From source
 
 Qt 6.5 or later (with Qt SVG; Qt WebEngine for web tabs), CMake 3.21,
-a C++17 compiler and yaml-cpp:
+a C++17 compiler and yaml-cpp; QtKeychain (Qt 6), if found, keeps sign-ins
+in the system keychain:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -125,10 +126,14 @@ macOS and Windows.
   `echo "cf-access-token: $(cloudflared access token -app=$ATLANTIS_SERVER)"`
   (atlantis `docs/identity.md`, Auth proxy). One that signs in with an
   identity provider (Google, Entra ID, Okta) opens it in the browser, and
-  renews the sign-in while PuddleJumper runs (atlantis `docs/identity.md`,
-  OIDC). The **Servers** menu shows who the current Rex session is signed
-  in as, how, and until when; **Sign Out** forgets the sign-in and connects
-  again, to sign in afresh (another key, or another account). Saved servers stay in the **Servers** menu,
+  renews the sign-in by itself (atlantis `docs/identity.md`, OIDC); built
+  with QtKeychain, the sign-in is kept in the system keychain (Secret
+  Service or KWallet, macOS Keychain, Windows Credential Manager) and
+  survives a restart, otherwise it lasts while PuddleJumper runs. The
+  **Servers** menu shows who the current Rex session is signed
+  in as, how, and until when; **Sign Out** forgets the sign-in (the
+  keychain's too) and disconnects, until **Sign In** on the tab signs in
+  afresh (another key, or another account). Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.
