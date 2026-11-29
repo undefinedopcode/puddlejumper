@@ -589,6 +589,16 @@ if(TARGET Qt6::WebSockets)
     target_include_directories(test-rexfilecopy PRIVATE src-widgets)
     endif()
 
+    # test-rexaccount — choosing the account on a server (ACCOUNT@host), and
+    # the server's reasons for refusing one.
+    # Run: ./build/test-rexaccount http://127.0.0.1:PORT
+    qt_add_executable(test-rexaccount
+        src-widgets/dev/test_rexaccount.cpp
+        src-widgets/rexsocket.cpp src-widgets/rexsocket.h
+    )
+    target_link_libraries(test-rexaccount PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
+    target_include_directories(test-rexaccount PRIVATE src-widgets)
+
     # test-rexsession — RexSession (a Rex tab) with real TerminalWidget panes
     # against a running server. Run: ./build/test-rexsession http://127.0.0.1:51433
     qt_add_executable(test-rexsession

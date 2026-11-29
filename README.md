@@ -111,7 +111,9 @@ macOS and Windows.
   pick one to open it, or start a new one.
 - **Rex or atlantis**: **Servers → Connect to Rex Server…**, give its
   address (`http://host:51433`, or `unix:` for this computer's) and pick a
-  session or start a new one. Saved servers stay in the **Servers** menu,
+  session or start a new one. To use a particular account on a server that
+  serves several (Rex's login server), put it before the host:
+  `https://root@build.example.ts.net`. Saved servers stay in the **Servers** menu,
   and once one is connected, right-clicking a tab offers a new session on it.
 - **VNC, RDP, web**: **File → New VNC Tab…**, **New RDP Tab…**,
   **New Web Tab…**.

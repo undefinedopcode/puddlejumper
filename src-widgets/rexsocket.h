@@ -7,8 +7,10 @@
 #pragma once
 
 #include <QByteArray>
+#include <QNetworkRequest>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 
 class QLocalSocket;
@@ -19,6 +21,10 @@ class QWebSocket;
  * or over a Unix socket, unix:///path/to/server.sock. Rex's own local
  * server listens only on its socket, $XDG_RUNTIME_DIR/rex/server.sock;
  * "unix:" alone means that one, and a bare absolute path a socket.
+ *
+ * An http(s) address may name the account to use on the server, as Rex's
+ * login server has it: https://ACCOUNT@host. It is offered as a
+ * rex.as.ACCOUNT subprotocol, never sent as credentials.
  */
 namespace rexaddress {
 
@@ -33,7 +39,9 @@ bool isUnix(const QUrl &server);
 QString socketPath(const QUrl &server);
 // Rex's default local socket ("" when there's no runtime directory).
 QString defaultSocket();
-// For messages: host:port, or the socket's path.
+// The account named in an http(s) address ("" when none).
+QString account(const QUrl &server);
+// For messages: [account@]host:port, or the socket's path.
 QString displayName(const QUrl &server);
 
 } // namespace rexaddress
@@ -88,6 +96,7 @@ private:
     void readFrames();
     void sendFrame(quint8 opcode, const QByteArray &payload);
     void finish(const QString &reason);
+    void askWhyRefused(const QString &fallback);
 
     QWebSocket *m_web = nullptr;
     QLocalSocket *m_local = nullptr;
@@ -103,4 +112,8 @@ private:
     QString m_reason;
     int m_closeCode = 1006;
     qint64 m_queued = 0;     // QWebSocket: sent, not yet written
+    QNetworkRequest m_request;  // QWebSocket: what it opened, to ask why it was refused
+    QStringList m_protocols;
+    bool m_opened = false;   // QWebSocket: the handshake succeeded
+    bool m_asking = false;   // asking why it was refused
 };

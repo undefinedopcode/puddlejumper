@@ -8,7 +8,11 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocalSocket>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
 #include <QTimer>
@@ -67,6 +71,11 @@ bool isValid(const QUrl &server)
     return (scheme == QLatin1String("http") || scheme == QLatin1String("https")) && !server.host().isEmpty();
 }
 
+QString account(const QUrl &server)
+{
+    return isUnix(server) ? QString() : server.userName();
+}
+
 QString displayName(const QUrl &server)
 {
     if (!isUnix(server))
@@ -90,6 +99,14 @@ QByteArray acceptFor(const QByteArray &key)
 {
     return QCryptographicHash::hash(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", QCryptographicHash::Sha1)
         .toBase64();
+}
+
+// Why a server refused a connection, from its reply's body: Rex answers
+// {"error": "...", "code": "..."} (an account it won't serve, say).
+QString refusalMessage(const QByteArray &body)
+{
+    const QJsonObject o = QJsonDocument::fromJson(body).object();
+    return o.value(QLatin1String("error")).toString();
 }
 
 // A header's value from an HTTP response head ("" when absent).
@@ -123,6 +140,11 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
     m_path = path;
     m_subprotocol = subprotocol;
     if (!rexaddress::isUnix(server)) {
+        // The account to use (https://ACCOUNT@host), offered as Rex's
+        // clients do: a rex.as.ACCOUNT subprotocol beside the protocol.
+        QStringList protocols{subprotocol};
+        if (const QString account = rexaddress::account(server); !account.isEmpty())
+            protocols << QLatin1String("rex.as.") + account;
         // An empty origin: no Origin header (a Rex server refuses Origins
         // it doesn't allow).
         m_web = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
@@ -135,7 +157,7 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
             emit bytesWritten();
         });
         auto gone = [this](bool error) {
-            if (m_done)
+            if (m_done || m_asking)
                 return;
             QString reason = m_web->closeReason();
             if (reason.isEmpty() && m_web->error() != QAbstractSocket::UnknownSocketError)
@@ -143,8 +165,13 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
             // A connection lost without a close frame: QWebSocket still
             // says 1000 then, so the error says so instead.
             m_closeCode = error ? 1006 : int(m_web->closeCode());
+            if (error && !m_opened && !m_asking) {
+                askWhyRefused(reason);
+                return;
+            }
             finish(reason);
         };
+        connect(m_web, &QWebSocket::connected, this, [this]() { m_opened = true; });
         connect(m_web, &QWebSocket::disconnected, this, [gone]() { gone(false); });
         connect(m_web, &QWebSocket::errorOccurred, this, [gone]() { gone(true); });
         QUrl url = server;
@@ -152,9 +179,12 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
         url.setPath(path);
         url.setQuery(QString());
         url.setFragment(QString());
+        url.setUserInfo(QString());  // an account, not credentials
+        m_request = QNetworkRequest(url);
+        m_protocols = protocols;
         QWebSocketHandshakeOptions options;
-        options.setSubprotocols({subprotocol});
-        m_web->open(QNetworkRequest(url), options);
+        options.setSubprotocols(protocols);
+        m_web->open(m_request, options);
         return;
     }
     m_local = new QLocalSocket(this);
@@ -169,6 +199,29 @@ void RexSocket::open(const QUrl &server, const QString &path, const QString &sub
     QTimer::singleShot(0, this, [this, socket]() {
         if (m_local && !m_done)
             m_local->connectToServer(socket);
+    });
+}
+
+// QWebSocket doesn't tell what a refused handshake's reply said. Asking
+// again over plain HTTP, with the same protocols, gets the same refusal
+// with its reason ({"error": ...}); a server that would have accepted
+// answers otherwise (426), and the WebSocket's own error stands.
+void RexSocket::askWhyRefused(const QString &fallback)
+{
+    m_asking = true;
+    auto *nam = new QNetworkAccessManager(this);
+    QNetworkRequest request = m_request;
+    QUrl url = request.url();
+    url.setScheme(url.scheme() == QLatin1String("wss") ? QStringLiteral("https") : QStringLiteral("http"));
+    request.setUrl(url);
+    request.setRawHeader("Sec-WebSocket-Protocol", m_protocols.join(QLatin1String(", ")).toUtf8());
+    request.setTransferTimeout(5000);
+    QNetworkReply *reply = nam->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, nam, reply, fallback]() {
+        const QString why = refusalMessage(reply->readAll());
+        reply->deleteLater();
+        nam->deleteLater();
+        finish(why.isEmpty() ? fallback : why);
     });
 }
 
@@ -283,9 +336,12 @@ bool RexSocket::readHandshake()
     const QByteArray status = head.left(head.indexOf('\r'));
     const QList<QByteArray> parts = status.split(' ');
     if (parts.size() < 2 || parts.at(1) != "101") {
-        // Refused: the status line says why (a 4xx with a message, say).
+        // Refused: the status line says why (a 4xx with a message, say),
+        // or Rex's {"error": ...} reply.
         m_reason = QString::fromUtf8(status.mid(status.indexOf(' ') + 1));
-        if (!m_buffer.isEmpty())
+        if (const QString why = refusalMessage(m_buffer); !why.isEmpty())
+            m_reason = why;
+        else if (!m_buffer.isEmpty())
             m_reason += QLatin1String(": ") + QString::fromUtf8(m_buffer.left(200)).trimmed();
         m_local->abort();
         return false;
